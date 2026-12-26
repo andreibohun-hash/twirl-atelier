@@ -24,22 +24,22 @@
     "horizon": 0.3,
     "floorLine": 0.57,
     "key": {
-      "color": "#ffbc84",
+      "color": "#ffbb84",
       "az": -40,
       "el": 42
     },
     "fill": {
-      "color": "#afd8ff"
+      "color": "#b5ddff"
     },
     "rim": {
-      "color": "#ffc78d"
+      "color": "#ffba81"
     },
     "floor": {
       "type": "stone",
-      "color": "#d2988e",
+      "color": "#d89c8f",
       "gloss": 0.34
     },
-    "ambient": "#ffd9d8"
+    "ambient": "#ffd9d6"
   },
   "opera": {
     "horizon": 0.3,
@@ -66,12 +66,12 @@
     "horizon": 0.3,
     "floorLine": 0.57,
     "key": {
-      "color": "#ffe9c7",
+      "color": "#ffeac9",
       "az": -40,
       "el": 42
     },
     "fill": {
-      "color": "#ddcaff"
+      "color": "#d5c7ff"
     },
     "rim": {
       "color": "#fff3fa"
@@ -81,7 +81,7 @@
       "color": "#aa97b4",
       "gloss": 0.48
     },
-    "ambient": "#c7caff"
+    "ambient": "#cacbff"
   },
   "winter": {
     "horizon": 0.3,

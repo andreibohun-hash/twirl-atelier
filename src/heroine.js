@@ -44,6 +44,8 @@ varying vec4 vRest, vDetail; varying float vArm;
 varying vec3 vComb;
 varying vec3 vForward;
 uniform vec3 faceFrame, skinTint, irisTint, dress, lips;
+uniform vec3 bodyAlbedo;
+uniform vec4 shoulderForm, armJoints;
 uniform vec4 eyeShape, bodyShape;
 uniform vec2 pieces;
 uniform float ankleX;
@@ -154,9 +156,54 @@ vec3 character(vec3 tex,vec3 N,vec3 V,float shadow){
     float band=1.-smoothstep(.011,.041,dist);
     tex=mix(tex,skinTint,band);
   }
-  float uniformCloth=0.,shoe=0.,nail=0.;
+  float uniformCloth=0.,shoe=0.,nail=0.,shoulder=0.,bone=0.;
   if(body){
     float x=abs(P.x),y=P.y,z=P.z;
+    float neckY,shortY;
+    float front=smoothstep(.005,.048,z);
+    if(shoulderForm.x>0.){
+      // Приводим только базу разных съёмок к тону лица, оставляя розоватые
+      // участки кожи. Светлую ткань у выреза не переносим в открытое декольте.
+      vec3 base=tex/bodyAlbedo;
+      float chroma=base.b-base.r;
+      float keep=(1.-smoothstep(.21,.48,chroma))*(1.-smoothstep(.17,.55,abs(base.r-1.)));
+      float reach=smoothstep(.15,.202,x);
+      float bareY=shoulderForm.y-.053*(1.-front);
+      keep*=max(reach,max(1.-smoothstep(.678,.734,y),smoothstep(.005,.031,y-bareY)));
+      vec2 xy=vec2(x,y);
+      float neck=smoothstep(.014,.049,dist);
+      float elbow=oval(xy,armJoints.xy,vec2(.055,.058));
+      float wrist=oval(xy,armJoints.zw,vec2(.043,.046));
+      float knuckle=oval(xy,armJoints.zw+vec2(.045,-.07),vec2(.079,.045));
+      float knee=oval(xy,vec2(.083,.535),vec2(.076,.056));
+      float joint=min(1.,.87*elbow+.72*knee+.4*wrist+.86*knuckle);
+      shoulder=oval(xy,bodyShape.xy+vec2(.017,.014),vec2(.073,.064));
+      tex=skinTint*mix(vec3(1.),clamp(base,vec3(.69),vec3(1.22)),keep*.78*neck);
+      tex*=mix(vec3(1.),vec3(.949,.796,.828),joint);
+      float dy=y-shoulderForm.x;
+      if(dy>-.13 && dy<.089 && x<.208){
+        float u=x/.147;
+        float arch=.022*u-.006*sin(5.2*u)+.003;
+        float span=smoothstep(.004,.023,x)*(1.-smoothstep(.105,.156,x));
+        float line=dy-arch;
+        float notch=oval(vec2(x,dy),vec2(0.,.009),vec2(.015,.014));
+        float rim=exp(-sq(line/.009))*span;
+        float hollow=exp(-sq((line-.014)/.016))*span;
+        float tendons=exp(-sq((x-.013-.38*dy)/.009))*smoothstep(-.008,.024,dy);
+        float redness=notch+.61*hollow+.26*exp(-sq((line+.011)/.01))*span;
+        bone=(rim+.56*tendons)*front;
+        tex*=1.+bone*.106*neck-redness*vec3(.143,.208,.228)*front*neck;
+        float spine=exp(-sq(x/.015)-sq((dy+.013)/.073));
+        tex*=1.-(1.-front)*spine*neck*.084;
+        vec2 st=mat2(.782,.623,-.623,.782)*vec2(x-.64*P.z+sign(P.x)*.24,P.y+P.z*.245);
+        float w=max(fwidth(st.x),fwidth(st.y))*163.;
+        float freckles=speckles(st*163.,w)*smoothstep(.32,.68,grain(floor(st*163.)+.313))
+          +.54*speckles(st*226.+.728,w*1.35);
+        tex*=1.-makeup.x*freckles*neck*(shoulder+.17)*vec3(.106,.182,.147);
+      }
+      neckY=shoulderForm.y-.046*(1.-front)-.009*smoothstep(.079,.147,x);
+      shortY=shoulderForm.w+.005*cos(x*36.);
+    }else{
     // У карты с авторига цвет основы иногда попадает на руку. Восстанавливаем
     // спокойный тон по локальному пигменту, оставляя живой рисунок кожи.
     vec3 gain=clamp(tex/skinTint,vec3(.76),vec3(1.17));
@@ -166,14 +213,14 @@ vec3 character(vec3 tex,vec3 N,vec3 V,float shadow){
       +oval(vec2(x,y),vec2(.092,.541),vec2(.086,.054))+.73*smoothstep(.35,.454,x);
     tex=skinTint*mix(vec3(1.),gain,raw)*mix(vec3(1.),vec3(.982,.859,.826),red);
     float collar=1.-smoothstep(.12,.169,x);
-    float front=smoothstep(.005,.048,z);
     float clavicle=bodyShape.y+.018+.022*x/.137-.012*sin(x*24.);
     tex*=1.+front*collar*(.042*exp(-sq((y-clavicle)/.012))-.047*exp(-sq((y-clavicle-.014)/.016)));
     // Боди закрытое, с отдельным краем проймы, воротником и простроченным низом.
     // Для декольте подгоняем только скрытую часть основы.
-    float neckY=bodyShape.y+mix(.039,-.005,front)+min(.062,.053*sq(x/.076));
+    neckY=bodyShape.y+mix(.039,-.005,front)+min(.062,.053*sq(x/.076));
+    shortY=.717+.005*cos(x*36.);
+    }
     float armX=mix(.191,bodyShape.x*.89,smoothstep(bodyShape.y-.14,bodyShape.y-.009,y));
-    float shortY=.717+.005*cos(x*36.);
     armX=min(armX,mix(.215,bodyShape.x*.954,smoothstep(1.052,1.251,y)));
     float sd=min(min(neckY-y,armX-x),min(y-shortY,.036*(.71-vArm)));
     float width=clamp(fwidth(sd),.00042,.005);
@@ -220,6 +267,7 @@ vec3 character(vec3 tex,vec3 N,vec3 V,float shadow){
   }
   // Полутень теплее ключа. Блик зависит от положения камеры и зоны лица.
   float wrap=max(0.,(nl+.31)/1.31);
+  if(body)visible=mix(visible,1.,vArm*.29);
   vec3 scatter=vec3(1.,.28,.17)*(.082*exp(-sq((nl+.015)*3.))+.13*nr*edge);
   vec3 lighting=vec3(.32,.33,.365)+nf*C*.24+K*wrap*visible*.745+B*nr*(.24+.52*edge);
   float spec=(.007+.014*cheek+.012*lip)*pow(shine,23.)+(.012+.048*cheek+.14*lip)*pow(shine,122.);
@@ -227,6 +275,7 @@ vec3 character(vec3 tex,vec3 N,vec3 V,float shadow){
   float temple=oval(a,vec2(eyeShape.x+.051,eyeShape.y-.075),vec2(.078,.039));
   float film=head ? temple*.038+.021*lip+.012 : .009;
   spec+=film*pow(shine,mix(18.,34.,bodyShape.w))*(1.-uniformCloth);
+  spec+=(.083*shoulder+.032*bone+.018*vArm)*pow(shine,mix(11.,23.,bodyShape.w));
   spec+=shoe*(.039*pow(shine,17.)+.101*pow(shine,89.));
   spec+=nail*(.055*pow(shine,18.)+.195*pow(shine,112.));
   vec3 ct=tex*(lighting+scatter*(1.-uniformCloth)) + K*spec*visible*makeup.y + B*nr*edge*.07*makeup.z;
@@ -273,6 +322,9 @@ function surface(mesh, fit, id) {
   if(!A._detail)geo.setAttribute('_detail',new THREE.BufferAttribute(new Uint8Array(A.position.count*4),4,true));
   const u={ edgeY:{value:new Float32Array(64)}, dress:{value:new V(0,0,0)},
     faceFrame:{value:new V(...f.base)},skinTint:{value:new THREE.Color(f.skin)},irisTint:{value:new THREE.Color(f.iris)},
+    bodyAlbedo:{value:new THREE.Color(f.albedo||f.skin)},
+    shoulderForm:{value:new THREE.Vector4(f.notch||0,f.band||1.305,fit.levels.bust,fit.levels.crotch-.098)},
+    armJoints:{value:new THREE.Vector4(fit.bones.foreL[0],fit.bones.foreL[1],fit.bones.handL[0],fit.bones.handL[1])},
     pieces:{value:new THREE.Vector2()},ankleX:{value:fit.bones.footL[0]},
     bodyShape:{value:new THREE.Vector4(fit.bones.armL[0],fit.bones.armL[1],fit.bones.toeL[2]-fit.bones.footL[2],id==='amara'?1:0)},
     lips:{value:new V(...f.mouth)},eyeShape:{value:new THREE.Vector4(...f.eye)},gaze:{value:new THREE.Vector2()},
@@ -421,7 +473,8 @@ function chain(root,mid,end) {
 // проходит H(θ)·dθ по горизонтали, где H — высота над реальной подошвой.
 // Интеграл готовим при загрузке, в кадре остаётся одна интерполяция.
 function shoe(mesh,foot) {
-  const heel=foot.getWorldPosition(new V()),sole=mesh.userData.face?.sole||[-.04,0,.165,0];
+  const heel=foot.getWorldPosition(new V()),meta=mesh.userData.face;
+  const sole=(heel.x<0&&meta?.soleR)||meta?.sole||[-.04,0,.165,0];
   const n=250,zero=50,curve=new Float32Array(211);
   function height(sn,cs){
     let h=-1;
@@ -476,6 +529,8 @@ function limb(mesh,b,key) {
   const joy=aim(-sign*.82,sign>0?.56:.49,sign>0?-.021:-.078);
   const wow=aim(-sign*.582,.805,-.1);
   const twist=new Q(),delta=new Q(),foreAxis=hand.position.clone().normalize(),target=new Q();
+  const across=new V().crossVectors(palm,d).multiplyScalar(sign);
+  const sweep=[.086,0,-.071,-.151,.42];
   for(const bone of mesh.skeleton.bones){
     const m=/^(?:mixamorig:?)?(Left|Right)Hand(Index|Middle|Ring|Pinky|Thumb)([123])$/.exec(bone.name);
     if(!m||m[1]!== (sign>0?'Left':'Right'))continue;
@@ -483,8 +538,11 @@ function limb(mesh,b,key) {
     const dir=j===1?digit(m[2]+'2'):bone.position;
     const curl=new V().crossVectors(dir,i===4?digit('Index1'):palm).normalize();
     const flex=(i===4?.167:.143+i*.043)*(j===2?1.03:.67);
-    const spread=sign*(i===4?0:i-1.42)*(j===1?.047:j===2?.016:0);
-    digits.push({bone,axis:curl.multiplyScalar(flex).addScaledVector(palm,spread).normalize(),angle:Math.hypot(flex,spread)});
+    // Угол каждой фаланги в собственной плоскости ладони. Исходная A-поза
+    // с широко разведёнными пальцами не должна становиться позой покоя.
+    const fan=sign*Math.atan2(dir.dot(across),dir.dot(d));
+    const spread=j===1?sign*sweep[i]-fan:0;
+    digits.push({bone,curl,flex,spread});
   }
   return {sole,
     support(p,root,rot,level){
@@ -521,7 +579,8 @@ function limb(mesh,b,key) {
       }
       for(let i=0;i<digits.length;i++){
         const d=digits[i];
-        d.bone.quaternion.setFromAxisAngle(d.axis,d.angle*p.angles.z);
+        d.bone.quaternion.setFromAxisAngle(d.curl,d.flex*p.angles.z);
+        if(d.spread)d.bone.quaternion.premultiply(delta.setFromAxisAngle(palm,d.spread*(.75+.17*p.angles.z)));
       }
     }};
 }
@@ -569,8 +628,8 @@ function stopStep(p,phase,z){
 }
 function gesture(g,p,s,t) {
   const wave=sin(t*1.63+s*.48+g.offset);
-  const hx=.208+.016*wave+.39*g.spread,hz=.135+.026*wave;
-  hands(p,hx,-sqrt(.962-hx*hx-hz*hz),hz,.68,-.3,-1,.71,-.044,-.12);
+  const hx=.128+.016*wave+.304*g.spread,hz=.124+.026*wave+.249*g.spread;
+  hands(p,hx,-sqrt(.963-hx*hx-hz*hz),hz,.24,-.3,-1,.82,-.075,.05+.08*g.spread);
   p.shoulder.set(.016*g.breath,.021,.09);
   p.foot.set(s>0?.044:-.064,0,s>0?-.017:-.068);
   p.angles.set(0,s>0?.045:-.25,.84+.1*wave);
@@ -579,7 +638,7 @@ function gesture(g,p,s,t) {
     p.shoulder.y+=.036*s;
   } else if(g.name==='walk'){
     const c=s*cos(TAU*g.phase-.12),swing=.078-.318*c;
-    const dx=.167+g.spread*.36;
+    const dx=.13+g.spread*.245;
     hands(p,dx,-sqrt(.966-dx*dx-swing*swing),swing,.4,-.23,-1,.69,-.055,-.09);
     p.shoulder.set(.011,-.081*c,.17);
     feet(p,s,g.phase);

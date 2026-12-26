@@ -35,7 +35,7 @@ export const CFG = {
   },
   stars: [.55, .85],             // За вторую и третью звезду.
   tips: 12, wowBonus: 6,         // Максимальные чаевые и премия за сочетание.
-  freeCoins: 40,                 // Цена сердечка в свободной мастерской.
+  freeCoins: 40,                 // Потолок за сердце в мастерской. До финала — ставка последнего заказа.
 };
 export const SAVE_KEY = CFG.saveKey;
 const items = new Map([...FABRICS, ...TRIMS, ...DECOR].map(item => [item.id, item]));
@@ -196,7 +196,8 @@ export function freeOrder(save) {
       matchingFabric([...wishes, w], fabrics));
     wishes.push(pick(choices));
   }
-  return { n: 0, id: 'free-' + save.seed, client, scene, wishes, coins: CFG.freeCoins, opens: [],
+  const coins = Math.min(CFG.freeCoins, ORDERS[Math.max(0, save.order - 2)].coins);
+  return { n: 0, id: 'free-' + save.seed, client, scene, wishes, coins, opens: [],
     line: { ru: 'Удиви меня!', en: 'Surprise me!' } };
 }
 
@@ -205,14 +206,15 @@ const samples = {
   roses:    ['chiffon_blush', { len: .56, full: .66, sleeve: .3, puff: .68, tiers: 1 }],
   tea:      ['cotton_dots', { len: .26, full: .62, neck: 'round', sleeve: .28, puff: .76 }],
   premiere: ['cotton_dots', { len: .89, full: .38, neck: 'vee', sleeve: 0, flareAt: .62 }],
-  moon:     ['satin_rose', { len: .85, full: .84, neckDepth: .34, sleeve: .3, puff: .35, over: 1 }],
+  moon:     ['satin_rose', { len: .8, full: .72, flareAt: .12, neckDepth: .5, sleeve: .44, puff: .68, drop: .8, tiers: 2, over: 1 }],
   box:      ['velvet_wine', { len: .74, full: .16, neck: 'boat', sleeve: .57, flareAt: .84 }],
-  lanterns: ['satin_midnight', { len: 1, full: .58, sleeve: 0, flareAt: .56 }],
+  lanterns: ['satin_midnight', { len: .96, full: .52, sleeve: 0, flareAt: .15, tiers: 2, over: 1 }],
   snow:     ['satin_ivory', { len: .83, full: .64, sleeve: .96, puff: .58, neck: 'round' }],
-  crown:    ['brocade_gold', { len: 1, full: .88, sleeve: .55, neck: 'boat', neckDepth: .22, puff: .32, over: 1 }],
+  crown:    ['brocade_gold', { len: .96, full: .7, flareAt: .52, sleeve: .33, neckDepth: .22, puff: .5, tiers: 2, over: 1 }],
 };
 
-export function sampleDress(order) {
+// Только на титуле можно примерить дорогую отделку. Игровой образец обходится подарками.
+export function sampleDress(order, { showcase = false } = {}) {
   const id = order.id;
   const [fabric, shape] = order.n ? samples[id] : [matchingFabric(order.wishes, swatches).id, {}];
   const d = newDress(order.n ? 1 + order.n * 101 : Number(id.slice(5)));
@@ -251,8 +253,9 @@ export function sampleDress(order) {
   } else if (id === 'moon') {
     d.fabric.bodice = d.fabric.over = d.fabric.sleeve = 'velvet_wine';
     trim('pearls', 'neck');
-    trim('ribbon_satin', 'waist', '#8e2443');
-    trim('lace_scallop', 'over', '#ffe7da');
+    trim(showcase ? 'garland_pearl' : 'lace_scallop', 'over', '#ffe7da');
+    trim('lace_scallop', 'tier1', '#ffe7da');
+    trim(showcase ? 'applique_rose' : 'lace_scallop', 'hem', '#ffe7da');
     pin('bow_silk', .12, .91, '#a11e45', 1.2, -.2);
     pin('gem_drop', 0, .18, '#ffe4be');
   } else if (id === 'box') {
@@ -260,8 +263,11 @@ export function sampleDress(order) {
     trim('pearls', 'waist');
     pin('gem_drop', 0, .16, '#ebbb73');
   } else if (id === 'lanterns') {
-    trim('lace_flora', 'hem');
+    trim(showcase ? 'applique_rose' : 'lace_flora', 'hem', '#d2eaff');
+    trim(showcase ? 'garland_pearl' : 'pearls', 'tier1', '#f3f5ff');
+    trim('lace_scallop', 'over', '#bfd8ff');
     trim('pearls', 'waist');
+    pin('gem_drop', 0, .16, '#bfd8ff');
     pin('bow_long', .5, .92, '#334579');
   } else if (id === 'snow') {
     d.fabric.sleeve = 'chiffon_sky';
@@ -269,10 +275,11 @@ export function sampleDress(order) {
     trim('lace_scallop', 'neck');
     pin('butterfly', .9, .3, '#92b8ea');
   } else if (id === 'crown') {
-    d.fabric.over = 'sequin_night';
-    d.fabric.sleeve = 'satin_midnight';
+    d.fabric.over = d.fabric.sleeve = 'satin_ivory';
     trim('pearls', 'neck');
-    trim('ribbon_satin', 'waist', '#1b2766');
+    trim(showcase ? 'garland_pearl' : 'pearls', 'over', '#ffe9b8');
+    trim('pearls', 'tier1', '#ffd67e');
+    trim(showcase ? 'applique_rose' : 'lace_flora', 'hem', '#fff4cf');
     pin('gem_drop', 0, .2, '#4e72ba');
   }
   d.craft = { cut: .96, seam: .94 };

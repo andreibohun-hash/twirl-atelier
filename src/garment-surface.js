@@ -20,10 +20,12 @@ export class Surface {
     this.cols = cols; this.mu = cols.length; this.mv = (nv - 1) * sv + 1; this.count = this.mu * this.mv;
     this.ci = Int32Array.from(cols, (q) => (closed ? q.c % nu : Math.min(nu - 2, q.c))); this.ck = Int32Array.from(cols, (q) => (!closed && q.end ? su : q.k));
     this.W = Float32Array.from(Array.from({ length: su + 1 }, (_, k) => basis(k / su)).flat()); this.X = Float32Array.from(Array.from({ length: sv + 1 }, (_, k) => basis(k / sv)).flat());
-    const n = nu * nv; this.q = new Float32Array((nu + 3) * (nv + 2) * 3); this.rp = new Float32Array((nu + 3) * 3); this.rv = new Float32Array((nu + 3) * 3); this.ro = new Float32Array(nu + 3); this.occ = new Float32Array(n).fill(1);
+    const n = nu * nv; this.q = new Float32Array((nu + 3) * (nv + 2) * 3); this.rp = new Float32Array((nu + 3) * 3); this.rv = new Float32Array((nu + 3) * 3); this.ro = new Float32Array(nu + 3); this.occ = new Float32Array(n).fill(1); this.dim = new Float32Array(n).fill(1);   // затенение складок и тень того, что лежит сверху
     const g = this.geo = new THREE.BufferGeometry(), m = this.count; for (const [k, s, dyn] of [['position', 3, 1], ['normal', 3, 1], ['tangent', 4, 1], ['uv', 2, 0], ['uv1', 2, 0], ['aux', 4, 1]]) { const a = new THREE.BufferAttribute(new Float32Array(m * s), s); if (dyn) a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, a); this[k] = a.array; }
-    const ix = [], mu = this.mu; for (let r = 0; r < this.mv - 1; r++) for (let c = 0; c < mu - 1; c++) { if (cols[c + 1].side === 1) continue; const a = r * mu + c, b = a + mu; if (flip) ix.push(a, a + 1, b, a + 1, b + 1, b); else ix.push(a, b, a + 1, a + 1, b, b + 1); }
-    g.setIndex(m > 65535 ? new THREE.BufferAttribute(new Uint32Array(ix), 1) : new THREE.BufferAttribute(new Uint16Array(ix), 1)); this.rowIx = ix.length / (this.mv - 1); this.tris = ix.length / 3; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, .9, 0), 4);
+    // Три частоты одной сетки: 0 — вся (крупный план), 1 — вдвое реже по высоте (фигура целиком; столбцы те же, подол не гранится),
+    // 2 — вдвое реже и по кругу (тени, отражение, контакт). Вершины общие, номера лежат подряд по строкам — showRows режет любую.
+    const ix = [], mu = this.mu, all = cols.map((_, c) => c), half = all.filter((c) => (cols[c].c * su + cols[c].k) % 2 === 0 || cols[c].side || cols[c].end); this.lod = [[all, 1], [all, sv], [half, sv]].map(([K, st]) => { const from = ix.length; for (let r = 0; r < this.mv - 1; r += st) for (let k = 0; k < K.length - 1; k++) { if (cols[K[k + 1]].side === 1) continue; const a = r * mu + K[k], q = r * mu + K[k + 1], b = a + mu * st, w = q + mu * st; if (flip) ix.push(a, q, b, q, w, b); else ix.push(a, b, q, q, b, w); } return { from, step: st, row: (ix.length - from) / ((this.mv - 1) / st), a: 0, n: ix.length - from }; });
+    g.setIndex(m > 65535 ? new THREE.BufferAttribute(new Uint32Array(ix), 1) : new THREE.BufferAttribute(new Uint16Array(ix), 1)); this.near = 0; this.use(0); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, .9, 0), 4);
     for (let i = 0; i < m; i++) { this.tangent[i * 4 + 3] = flip ? -1 : 1; this.aux[i * 4 + 2] = 1; }
     this.live = this.mv; this.vRow = Float32Array.from({ length: this.mv }, (_, r) => r / (this.mv - 1)); this.setUV1();
   }
@@ -44,11 +46,13 @@ export class Surface {
     this.geo.attributes.uv.needsUpdate = this.geo.attributes.aux.needsUpdate = true;
   }
   /** Рисовать только строки a..b (в долях детали): закрытую ярусами часть юбки не тратим. */
-  showRows(a, b) { const { mv, rowIx, geo } = this, r0 = Math.floor(clamp01(a) * (mv - 1)), r1 = Math.ceil(clamp01(b) * (mv - 1)); this.live = Math.min(mv, r1 + 3); geo.setDrawRange(r0 * rowIx, Math.max(0, r1 - r0) * rowIx); }
+  showRows(a, b) { const { mv, sv } = this, r0 = Math.floor(clamp01(a) * (mv - 1) / sv) * sv, r1 = Math.ceil(clamp01(b) * (mv - 1) / sv) * sv; this.live = Math.min(mv, r1 + 3); for (const L of this.lod) { L.a = r0 / L.step * L.row; L.n = Math.max(0, r1 - r0) / L.step * L.row; } this.use(this.near); }
+  /** Какую частоту сетки рисовать в этом проходе. */
+  use(k) { const L = this.lod[k]; this.geo.setDrawRange(L.from + L.a, L.n); }
 
   /** Пересчитать позиции, нормали, касательные и затенение складок по узлам p (nu*nv*3). */
   update(p) {
-    const { nu, nv, su, sv, closed, mu, mv, q, rp, rv, ro, W, X, position: P, normal: N, tangent: T, aux: A, ci, ck, occ, flip } = this, w = nu + 3, w3 = w * 3, sg = flip ? -1 : 1;
+    const { nu, nv, su, sv, closed, mu, mv, q, rp, rv, ro, W, X, position: P, normal: N, tangent: T, aux: A, ci, ck, occ, dim, flip } = this, w = nu + 3, w3 = w * 3, sg = flip ? -1 : 1;
     // 1) предыскажение по u и v; столбцы дополнены соседями (−1, nu, nu+1), строки — фантомами на краях
     for (let r = 0; r < nv; r++) { const b = r * nu * 3, o = (r + 1) * w3 + 3; for (let c = 0; c < nu; c++) { const i = b + c * 3, l = c ? i - 3 : closed ? b + (nu - 1) * 3 : i, e = c < nu - 1 ? i + 3 : closed ? b : i, t = o + c * 3; if (!closed && (c === 0 || c === nu - 1)) { q[t] = p[i]; q[t + 1] = p[i + 1]; q[t + 2] = p[i + 2]; } else { q[t] = p[i] * 1.3333333 - (p[l] + p[e]) * .16666667; q[t + 1] = p[i + 1] * 1.3333333 - (p[l + 1] + p[e + 1]) * .16666667; q[t + 2] = p[i + 2] * 1.3333333 - (p[l + 2] + p[e + 2]) * .16666667; } } }
     for (let d = 0; d < nu * 3; d++) { const o = 3 + d; let a = q[w3 + o]; for (let r = 1; r < nv - 1; r++) { const i = (r + 1) * w3 + o, x = q[i]; q[i] = x * 1.3333333 - (a + q[i + w3]) * .16666667; a = x; } q[o] = 2 * q[w3 + o] - q[2 * w3 + o]; q[(nv + 1) * w3 + o] = 2 * q[nv * w3 + o] - q[(nv - 1) * w3 + o]; }
@@ -57,7 +61,7 @@ export class Surface {
     for (let m = 0; m < live; m++) {
       let r = (m / sv) | 0, k = m - r * sv; if (r >= nv - 1) { r = nv - 2; k = sv; } const x = k * 8, a0 = X[x], a1 = X[x + 1], a2 = X[x + 2], a3 = X[x + 3], b0 = X[x + 4], b1 = X[x + 5], b2 = X[x + 6], b3 = X[x + 7], o0 = r * w3, o1 = o0 + w3, o2 = o1 + w3, o3 = o2 + w3, tv = k / sv;
       for (let i = 3, e = 3 + nu * 3; i < e; i++) { const y0 = q[o0 + i], y1 = q[o1 + i], y2 = q[o2 + i], y3 = q[o3 + i]; rp[i] = y0 * a0 + y1 * a1 + y2 * a2 + y3 * a3; rv[i] = y0 * b0 + y1 * b1 + y2 * b2 + y3 * b3; }
-      for (let c = 0; c < nu; c++) { const i = r * nu + c; ro[c + 1] = occ[i] + (occ[i + nu] - occ[i]) * tv; }
+      for (let c = 0; c < nu; c++) { const i = r * nu + c, a = occ[i] * dim[i]; ro[c + 1] = a + (occ[i + nu] * dim[i + nu] - a) * tv; }
       if (closed) { for (let d = 0; d < 3; d++) { rp[d] = rp[nu * 3 + d]; rv[d] = rv[nu * 3 + d]; rp[(nu + 1) * 3 + d] = rp[3 + d]; rv[(nu + 1) * 3 + d] = rv[3 + d]; rp[(nu + 2) * 3 + d] = rp[6 + d]; rv[(nu + 2) * 3 + d] = rv[6 + d]; } ro[nu + 1] = ro[1]; ro[nu + 2] = ro[2]; }
       else { const L = nu * 3; for (let d = 0; d < 3; d++) { rp[d] = 2 * rp[3 + d] - rp[6 + d]; rv[d] = 2 * rv[3 + d] - rv[6 + d]; rp[L + 3 + d] = 2 * rp[L + d] - rp[L - 3 + d]; rv[L + 3 + d] = 2 * rv[L + d] - rv[L - 3 + d]; } ro[nu + 1] = ro[nu]; }
       let i3 = m * mu * 3, i4 = m * mu * 4;

@@ -13,8 +13,11 @@ export const SNAPS = {
 export const SHAPE0 = { neck: 'heart', neckDepth: .4, sleeve: 0, puff: 0, drop: 0, len: .6, full: .5, flareAt: 0, tiers: 0, over: 0 };
 
 /** Числа вида. Длины — метры, доли — от длины юбки. */
+/** Где пришиты ярусы оборок (доля длины юбки) при tiers = 1, 2, 3; под распашной они уходят вниз, где их видно. */
+const TIERS = [[], [.56], [.30, .64], [0, .33, .66]], TIERS_OVER = [[], [.78], [.68, .85], [.60, .74, .88]];
+export const tiersOf = (S) => (S.over ? TIERS_OVER : TIERS)[clamp(Math.round(S.tiers || 0), 0, 3)];
 export const FORM = {
-  miniAboveKnee: .175, kneeBelow: .015, midiBelow: .205, floorGap: .022,   // где кончается подол
+  miniAboveKnee: .175, kneeBelow: .015, midiBelow: .205, floorGap: .026,   // где кончается подол
   train: .70,                                   // насколько спинка длиннее пола при len = 1
   slope: [[0, .022], [.25, .125], [.5, .250], [.75, .345], [1, .430]],      // full → прирост радиуса силуэта на метр длины
   circle: [[0, .03], [.25, .32], [.5, .66], [.75, .74], [1, .72]],         // full → доля «солнца» в крое: сколько лишней ткани у подола
@@ -24,6 +27,8 @@ export const FORM = {
   trumpet: 1.45,                                // раструб русалки: степень раскрытия к подолу
   back: .10,                                    // сзади юбка пышнее на эту долю
   fan: .42, ripple: .013,                       // шлейф: доля веера против хода назад; полувысота складок, лежащих на полу, м
+  calm: [.30, .16],                             // под ярусом складки самой юбки мельче: во сколько раз и на каком пути (доля длины) успокаиваются к шву
+  underOver: .62,                               // под распашной нижняя юбка спокойнее: гладкая середина против пышных полотнищ
   slimHem: .085,                                // чтобы в узкой длинной юбке можно было шагать, м к радиусу у пола
 };
 
@@ -89,25 +94,33 @@ export function skirtGeo(S, L, body, hug = FORM.hug.sewn, over = null) {
   return { hem, H, h0, free: Math.max(.05, H - h0), slope: knots(FORM.slope, S.full), circle: knots(FORM.circle, S.full), gather: lerp(knots(FORM.gather, S.full), 1, smooth(0, .6, S.flareAt)), hug, rw, waistR, train: over ? hem.train * over.train : hem.train, slim: FORM.slimHem * (1 - smooth(0, .35, S.full)) * smooth(.45, .8, S.len) };
 }
 
+const R0 = (o) => TAU * o.R * .8;
+/** Угол распашной: x — доля поперёк полотнища, v — вниз. У талии края сходятся, к низу расходятся по дуге. */
+export const overAt = (over, x, v) => { const op = lerp(over.open[0], over.open[1], v ** over.open[2]); return op + (1 - 2 * op) * x; };
+/** Подхваты: на сколько (доля длины) поднят низ на месте x. */
+export const swagLift = (over, x) => { let s = 0; for (const p of over.picks) s += Math.exp(-(((x - p) / over.pickW) ** 2)); return over.lift * Math.min(1, s); };
+/** Складки веером от подхвата к талии и мягкий напуск между подхватами, м. len — длина полотнища здесь, w — его ширина. */
+function swagFold(over, x, v, len, w) { let f = over.puff * smooth(.25, .8, v) * (1 - smooth(.86, 1, v)); for (const p of over.picks) { const dx = (x - p) * w, dy = (over.pickV - v) * len, r = Math.hypot(dx, dy), a = Math.atan2(dx, dy); f -= over.puff * 1.25 * Math.exp(-((r / .085) ** 2)); f += over.fold * (.5 + .5 * Math.cos(a * 6.5)) * smooth(.02, .09, r) * (1 - smooth(.16, .46, r)) * smooth(-.35, .25, dy / (r + 1e-4)); } return f; }
+
 /**
  * Целевая форма юбки в системе тела покоя (пол y = 0, ось тела x = z = 0). out — nu*nv*3, строки сверху вниз.
  * us — куда пишем угол каждого столбца. sup — таблица опоры (внутренний край складок), пишется заодно.
- * over: { k, train, open, gap } — распашной слой: доля длины, раствор спереди (u), отступ от нижнего слоя.
+ * over — распашной слой, числа в SKIRT.over: доля длины, раствор спереди от талии к низу, подхваты, отступ от нижнего слоя.
  */
 export function skirtTarget(out, nu, nv, S, L, P, noise, body, axis, geo, us, over = null) {
   const n = noise.n, per = nu / n, o = { R: 0, girth: 0, hull: 0 }, A = new Float32Array(nv), { H, train } = geo;
   // глубина складок по строкам: из лишней ткани, шаг складки — по среднему радиусу; у футляра складок нет
-  const full = smooth(0, .22, S.full);
-  for (let r = 0; r < nv; r++) { const h = H * r / (nv - 1); skirtRow(h, S, L, geo, .125, body, o); let a = 0; for (let k = 0; k < 4; k++) { const Rm = Math.max(.02, o.R - a), G = o.girth / (TAU * Rm); a = foldOf(Math.min(3, G)) * TAU * Rm / n * full; } A[r] = Math.min(a, Math.max(.0004, (o.R - o.hull) * .5 * smooth(.004, .03, o.R - o.hull) + (.016 * smooth(.02, .4, S.full)) * (1 - S.flareAt * (1 - smooth(geo.h0 - .06, geo.h0 + .10, h))))) * smooth(-.008, .055, h) * (over ? .8 : 1); }
+  const full = smooth(0, .22, S.full), tier = tiersOf(S)[0], quiet = S.over ? FORM.underOver : 1, calm = (v) => (over ? lerp(1, .34, smooth(.10, .55, v)) : quiet) * (over || tier === undefined ? 1 : lerp(1, FORM.calm[0], smooth(tier - FORM.calm[1], tier, v)));
+  for (let r = 0; r < nv; r++) { const h = H * r / (nv - 1); skirtRow(h, S, L, geo, .125, body, o); let a = 0; for (let k = 0; k < 4; k++) { const Rm = Math.max(.02, o.R - a), G = o.girth / (TAU * Rm); a = foldOf(Math.min(3, G)) * TAU * Rm / n * full; } A[r] = Math.min(a, Math.max(.0004, (o.R - o.hull) * .5 * smooth(.004, .03, o.R - o.hull) + (.016 * smooth(.02, .4, S.full)) * (1 - S.flareAt * (1 - smooth(geo.h0 - .06, geo.h0 + .10, h))))) * smooth(-.008, .055, h) * (over ? .8 : 1) * calm(r / (nv - 1)); }
   for (let c = 0; c < nu; c++) {
     let u, k, f; if (over) { const x = c / (nu - 1); u = x; k = Math.min(n - 1, Math.floor(x * n)); f = x * n - k; } else { k = Math.floor(c / per) % n; f = c / per - Math.floor(c / per); u = noise.at[k] + (noise.at[k + 1] - noise.at[k]) * (f + noise.lean[k] * .5 * f * (1 - f)); } us[c] = u;
     const g = f * f * (3 - 2 * f), amp = lerp(noise.amp[k], noise.amp[(k + 1) % n], g), W0 = -Math.cos(f * TAU), W = W0 - P.round * Math.cos(2 * f * TAU) + P.round, sw = lerp(noise.sway[k], noise.sway[(k + 1) % n], g) * .05;
-    const edge = over ? Math.min(c, nu - 1 - c) / (nu - 1) : 1, short = over ? lerp(.62, 1, smooth(0, .24, edge)) : 1;   // у распашной передние углы скруглены
+    const edge = over ? Math.min(c, nu - 1 - c) / (nu - 1) : 1, px = over ? c / (nu - 1) : 0, short = over ? lerp(over.corner, 1, smooth(0, .20, edge)) - swagLift(over, px) : 1;   // у распашной передние углы скруглены, а у подхватов низ поднят
     for (let r = 0; r < nv; r++) {
-      const v = r / (nv - 1); let uu = u + sw * v * v; if (over) { const op = lerp(over.open * .55, over.open, v); uu = op + (1 - 2 * op) * u; }
+      const v = r / (nv - 1); let uu = u + sw * v * v; if (over) uu = overAt(over, u, v);
       const a = uu * TAU, sx = Math.sin(a), cz = Math.cos(a), back = Math.max(0, -cz), tail = smooth(.10, 1, back) ** 1.25, want = v * (H * short + train * tail), h = Math.min(want, H), i = (r * nu + c) * 3; skirtRow(h, S, L, geo, uu, body, o);
       const free = smooth(.10, .75, v), Wn = W + (noise.slow * (.6 * Math.sin(a * noise.n1 + noise.p1) + .4 * Math.sin(a * (noise.n1 + 4) + noise.p3 + v * 1.4)) + noise.fine * Math.sin(a * noise.n2 + noise.p2 + v * .9)) * free;   // к подолу ряд складок теряет строй: одни выступают, другие двоятся
-      const rr = h / H * (nv - 1), r0 = Math.min(nv - 2, rr | 0), am = lerp(A[r0], A[r0 + 1], rr - r0) * amp, inner = o.R - 2.2 * am, lift = Math.max(0, o.hull - inner); let R = o.R - am + am * clamp(Wn, -1.35, 1.6) + lift + (over ? .0016 + over.gap * smooth(0, .12, v) : 0), y = L.waist - h, sweep = 0; const ax = axis(y);
+      const rr = h / H * (nv - 1), r0 = Math.min(nv - 2, rr | 0), am = lerp(A[r0], A[r0 + 1], rr - r0) * amp, inner = o.R - 2.2 * am, lift = Math.max(0, o.hull - inner); const y1 = L.waist - h, crest = over && over.floor ? over.floor(uu, y1) : 0; let R = crest > 0 ? crest + am * (1 + clamp(Wn, -1, 1.4)) + .0016 + over.gap * smooth(0, .12, v) + swagFold(over, px, v, H * short, R0(o)) : o.R - am + am * clamp(Wn, -1.35, 1.6) + lift + (over ? .0016 + over.gap * smooth(0, .12, v) : 0), y = y1, sweep = 0; const ax = axis(y);
       if (want > H) { const e = want - H; R += e * FORM.fan; sweep = e * (1 - FORM.fan * back) * .98; y = lerp(geo.hem.y, FORM.ripple * (1 + W0) + .006, clamp(e * 8)) + (over ? .012 : 0); }   // ткань легла на пол — остаток уходит назад шлейфом, складки остаются рябью
       out[i] = sx * R; out[i + 1] = y; out[i + 2] = cz * R + ax - sweep;
     }

@@ -16,7 +16,9 @@ export const LAY = {
   close: 0.955,        // пройдена такая доля замкнутого края — замыкается сама
   edge: 0.72, side: -0.05, // косинус угла края впереди по ходу: с edge героиня начинает поворачиваться навстречу, к side — в полную скорость
   ahead: 0.09,         // насколько вперёд смотреть, доля края
+  rim: [0.24, 0.40],   // широкий подол не помещается в экран: лента дошла сюда от середины, в долях ширины, — героиня тоже поворачивается
   turn: 2.3,           // рад/с — предел этого поворота
+  pan: 1.3, rise: 124, sink: 52, // лента уходит под лоток или к верху экрана — камера идёт за ней: ходов в секунду; запас от верха экрана и от лотка, px
   beat: 0.016,         // м ленты на один звук
   ride: 1.05,          // с — тап по краю: лента обегает его сама
   tap: 10, hold: 0.22, // сдвиг и время, до которых касание — тап; дольше — приколоть и сразу вести
@@ -24,10 +26,22 @@ export const LAY = {
   axis: 9,             // px — на этом пути решается: крутить или вести камеру вверх-вниз
   come: 1.9,           // с — на входе камера идёт от всей фигуры к лифу
 };
-/** Куда смотрит камера: от лифа до подола. Числа согласованы с кадрами stage.SHOTS; у лифа лицо — ниже полоски реплики (ui.bubble). */
+/** Куда смотрит камера: от лифа до подола. Числа согласованы с кадрами stage.SHOTS. */
 const VIEW = { top: { pos: [0, 1.375, 2.75], at: [0, 1.147, 0], fov: 26 }, low: { pos: [0, .80, 3.55], at: [0, .30, 0], fov: 27 } };
-/** Какой край кому не к лицу. */
-const NOT = { ruffle_self: ['center'], feather_soft: ['center', 'waist'], lace_flora: ['center'] };
+/** Показ строчки на входе: вся фигура — камера подходит к талии и ведёт вдоль шва — рабочий кадр. Секунды; метры от шва спереди; skip — так быстро уходит, когда игрок коснулся. */
+const SEAM = { wait: .35, go: .65, hold: 1, back: .9, skip: .35, off: [0, .06, .98], slide: .13, look: -.05, fov: 26, joy: 1.5 };
+/** Каким словом она отзывается о шве: handsGrade().word → ключ LINES. */
+const WORDS = ['wobbly', 'sewn', 'even'];
+/** Полоска реплики (ui.bubble) кончается на этой высоте экрана, px; линия волос — на этой высоте, м. */
+const STRIP = 104, HAIR = 1.63;
+/** Кадр у лифа. Чем ниже экран, тем большую его долю занимает полоска: камера берёт выше, чтобы она не легла на лицо. */
+function topView(ctx) {
+  const { pos, at, fov } = VIEW.top, H = ctx.stage.h, notch = ctx.ui.root ? parseFloat(getComputedStyle(ctx.ui.root).getPropertyValue('--st')) || 0 : 0;
+  const m = 2 * Math.tan(fov * Math.PI / 360) * pos[2] / H, up = Math.max(0, STRIP + notch - (H / 2 - (HAIR - at[1]) / m)) * m;   // m — метров в пикселе
+  return { pos: [0, pos[1] + up, pos[2]], at: [0, at[1] + up, 0], fov };
+}
+/** Какой край кому не к лицу. «Розарий» шириной в треть юбки — только подолы; гирлянде нужен провис, на манжете он теряется. */
+const CUFFS = ['cuffL', 'cuffR'], NOT = { ruffle_self: ['center'], feather_soft: ['center', 'waist'], lace_flora: ['center'], garland_pearl: ['center', ...CUFFS], applique_rose: ['center', 'neck', 'waist', ...CUFFS] };
 
 // ───────────────────────────── намётка ─────────────────────────────
 const SEG = 72, EDGES = 12, VSZ = (SEG + 1) * 2 * EDGES;
@@ -47,12 +61,13 @@ function createEdges(ctx) {
   const o = { pos: new THREE.Vector3(), normal: new THREE.Vector3(), tangent: new THREE.Vector3() }, S = { x: 0, y: 0, z: 0 }, V = new THREE.Vector3(); let count = 0;
   const api = {
     mesh, list, get count() { return count; },
-    refresh() { const ps = ctx.garment.paths(); count = Math.min(EDGES, ps.length); for (let i = 0; i < count; i++) { const e = list[i], p = ps[i]; if (e.id !== p.id) { e.id = p.id; e.show = e.heat = 0; } e.closed = p.closed; e.length = p.length; } for (let i = count; i < EDGES; i++) { list[i].id = null; list[i].show = 0; } },
+    refresh() { const ps = ctx.garment.paths(); count = Math.min(EDGES, ps.length); for (let i = 0; i < count; i++) { const e = list[i], p = ps[i]; if (e.id !== p.id) { e.id = p.id; e.show = e.heat = 0; } e.closed = p.closed; e.length = 0; } for (let i = count; i < EDGES; i++) { list[i].id = null; list[i].show = 0; } },
     get(id) { for (let i = 0; i < count; i++) if (list[i].id === id) return list[i]; return null; },
     /** Снять края с живой ткани. Лицом или спиной — по углу вокруг оси тела, у манжет — по нормали. twist — на сколько героиня повернётся в этом же кадре: подсветка не отстаёт от платья. */
     sample(twist) {
       const cam = ctx.stage.camera.position, c = Math.cos(twist), s = Math.sin(twist);
-      const at0 = ctx.heroine.group.position; for (let k = 0; k < count; k++) { const e = list[k], cuff = e.id[0] === 'c' && e.id[1] === 'u'; for (let i = 0; i <= SEG; i++) { ctx.garment.at(e.id, e.closed ? (i % SEG) / SEG : i / SEG * .9999, o); const p = o.pos, n = o.normal, x = p.x * c + p.z * s, z = p.z * c - p.x * s, nx = n.x * c + n.z * s, nz = n.z * c - n.x * s; e.P[i * 3] = x; e.P[i * 3 + 1] = p.y; e.P[i * 3 + 2] = z; const dx = cam.x - x, dz = cam.z - z, l = Math.hypot(dx, dz) || 1, ox = cuff ? nx : x - at0.x, oz = cuff ? nz : z - at0.z, ol = Math.hypot(ox, oz) || 1; e.F[i] = (ox * dx + oz * dz) / l / ol; V.set(x, p.y, z); ctx.stage.project(V, S); e.X[i] = S.x; e.Y[i] = S.y; } }
+      const at0 = ctx.heroine.group.position; for (let k = 0; k < count; k++) { const e = list[k], cuff = e.id[0] === 'c' && e.id[1] === 'u'; for (let i = 0; i <= SEG; i++) { ctx.garment.at(e.id, e.closed ? (i % SEG) / SEG : i / SEG * .9999, o); const p = o.pos, n = o.normal, x = p.x * c + p.z * s, z = p.z * c - p.x * s, nx = n.x * c + n.z * s, nz = n.z * c - n.x * s; e.P[i * 3] = x; e.P[i * 3 + 1] = p.y; e.P[i * 3 + 2] = z; const dx = cam.x - x, dz = cam.z - z, l = Math.hypot(dx, dz) || 1, ox = cuff ? nx : x - at0.x, oz = cuff ? nz : z - at0.z, ol = Math.hypot(ox, oz) || 1; e.F[i] = (ox * dx + oz * dz) / l / ol; V.set(x, p.y, z); ctx.stage.project(V, S); e.X[i] = S.x; e.Y[i] = S.y; }
+        const Q = e.P; let len = 0; for (let i = 3; i < Q.length; i += 3) len += Math.hypot(Q[i] - Q[i - 3], Q[i + 1] - Q[i - 2], Q[i + 2] - Q[i - 1]); e.length = e.length > .05 ? e.length + (len - e.length) * .02 : len; }      // длина — по живой ткани: на входе платье ещё не разложено и отдаёт ноль
     },
     /** Ближайшая точка края e к пальцу; around — искать только рядом с этим t. Возвращает { t, d } (один и тот же объект). */
     nearest(e, x, y, around = null, back = false) {
@@ -65,6 +80,8 @@ function createEdges(ctx) {
     },
     /** Косинус угла между точкой края и камерой: 1 — прямо к нам, −1 — на спине. */
     facing(e, t) { return e.F[Math.round((e.closed ? t - Math.floor(t) : clamp(t)) * SEG)]; },
+    /** Где точка края на экране, px. */
+    screenX(e, t) { return e.X[Math.round((e.closed ? t - Math.floor(t) : clamp(t)) * SEG)]; }, screenY(e, t) { return e.Y[Math.round((e.closed ? t - Math.floor(t) : clamp(t)) * SEG)]; },
     /** Точка края в мире. */
     point(e, t, out) { let x = (e.closed ? t - Math.floor(t) : clamp(t)) * SEG, i = Math.min(SEG - 1, x | 0), f = x - i, a = i * 3; return out.set(lerp(e.P[a], e.P[a + 3], f), lerp(e.P[a + 1], e.P[a + 4], f), lerp(e.P[a + 2], e.P[a + 5], f)); },
     draw(dt, now, on, hot) {
@@ -96,8 +113,8 @@ export function paletteFor(dress, it) {
 
 // ───────────────────────────── шаг ─────────────────────────────
 export function createDecor(ctx) {
-  const turn = createTurn(ctx), rustle = createRustle(ctx), talk = createTalk(ctx), joy = createJoy(ctx, talk), timers = createTimers(), edges = createEdges(ctx), points = createPoints(ctx, 2), P = new THREE.Vector3(), gaze = new THREE.Vector3(), cp = new THREE.Vector3(), ca = new THREE.Vector3(), tip = { pos: new THREE.Vector3(), on: false };
-  let run = 0, order = null, done = null, sel = null, palette = [], color = null, picked = false, lay = null, ride = null, hold = null, press = null, undo = [], pops = [], pan = 0, panGoal = 0, mode = null, thumbs = new Map(), hinted = false, t0 = -1, pulled = null, busyArms = false, peek = 0, cx = 0, cy = 0, acted = false;
+  const turn = createTurn(ctx), rustle = createRustle(ctx), talk = createTalk(ctx), joy = createJoy(ctx, talk), timers = createTimers(), edges = createEdges(ctx), points = createPoints(ctx, 2), P = new THREE.Vector3(), gaze = new THREE.Vector3(), cp = new THREE.Vector3(), ca = new THREE.Vector3(), tip = { pos: new THREE.Vector3(), on: false }; let top = VIEW.top;
+  let run = 0, order = null, done = null, sel = null, palette = [], color = null, picked = false, lay = null, ride = null, hold = null, press = null, undo = [], pops = [], pan = 0, panGoal = 0, mode = null, thumbs = new Map(), hinted = false, t0 = -1, pulled = null, busyArms = false, peek = 0, cx = 0, cy = 0, acted = false, show = false;
   const item = (id) => byId(TRIMS, id) || byId(DECOR, id), isTrim = (id) => !!byId(TRIMS, id), finish = (r) => { const f = done; done = null; f?.(r); }, open = () => ctx.core.unlocked(ctx.save), g = () => ctx.garment;
   const thumb = (id) => { if (!thumbs.has(id)) thumbs.set(id, ctx.M.thumb(id, 192)); return thumbs.get(id); };
   const noHint = () => { if (hinted) { hinted = false; ctx.ui.hint(null); } };
@@ -107,10 +124,18 @@ export function createDecor(ctx) {
   function chips() { const list = palette.map((c) => ({ id: c, icon: c, on: c === color })); if (undo.length || acted) list.unshift({ id: 'undo', icon: 'undo', on: false }); ctx.ui.chips(list, (id) => { if (id === 'undo') back(); else { color = id; picked = true; recolor(); chips(); } }); }
   /** Пока цвет не выбран рукой — подбирается к ткани места, куда кладём. */
   function suit(part) { if (picked || !palette.length) return; const c = visibleOn(palette, byId(FABRICS, g().dress.fabric[part]) || FABRICS[0]); if (c !== color) { color = c; chips(); } }
+  /** Камера у шва: side −1…1 — сколько прошла вдоль талии. */
+  function atSeam(side, dur) { g().at('waist', 0, S3); const p = S3.pos, [x, y, z] = SEAM.off; ctx.stage.rig.free(cp.set(p.x + x + side * SEAM.slide, p.y + y, p.z + z), ca.set(p.x + side * SEAM.slide * .45, p.y + SEAM.look, p.z), SEAM.fov, dur); }
+  /** Показ окончен или игрок коснулся: в рабочий кадр. */
+  function endShow(dur = SEAM.skip) { if (!show) return; show = false; ctx.stage.rig.free(cp.set(...top.pos), ca.set(...top.at), top.fov, dur); }
   const partOf = (path) => (path === 'hem' || path.startsWith('tier') ? 'skirt' : path.startsWith('cuff') ? 'sleeve' : path.startsWith('over') ? 'over' : 'bodice');
   function choose(id) {
+    endShow(); pick(id);
+  }
+  function pick(id) {
     sel = id; noHint(); const it = item(id), colored = isTrim(id) ? it.color : it.tint; palette = colored ? paletteFor(g().dress, isTrim(id) ? it : null) : []; picked = false; color = palette.length ? visibleOn(palette, byId(FABRICS, g().dress.fabric.bodice) || FABRICS[0]) : null; last = null;
-    for (let i = 0; i < edges.count; i++) edges.list[i].fit = !(NOT[id] || []).includes(edges.list[i].id); tray(); chips();
+    let here = false; for (let i = 0; i < edges.count; i++) { const e = edges.list[i]; e.fit = !(NOT[id] || []).includes(e.id); if (e.fit && !/^(hem|over|tier)/.test(e.id)) here = true; } if (isTrim(id) && !here) panGoal = 1;      // этой ленте место только на подолах — камера сама опускается к ним
+    tray(); chips();
   }
   function buy(id) { const r = ctx.core.buy(ctx.save, id); if (!r.ok) { ctx.haptic?.('tick'); shake(id); return; } ctx.save = r.save; ctx.audio?.play('coin'); ctx.haptic?.('pop'); ctx.ui.coins(r.save.coins); choose(id); }
   let last = null;                                     // последнее положенное: ему сразу меняет цвет точка
@@ -125,21 +150,22 @@ export function createDecor(ctx) {
     noHint(); acted = true; suit(partOf(e.id)); const it = item(sel); let old = null, from = t;
     for (const q of g().dress.trims) if (q.path === e.id && q.kind === sel && Math.abs(q.t1 - q.t0) < LAY.close) for (const [a, b] of [[q.t1, q.t0], [q.t0, q.t1]]) { let d = t - a; if (e.closed) d -= Math.round(d); if (Math.abs(d) < .05) { old = { id: q.id, t0: q.t0, t1: q.t1 }; from = b; t = a; } }   // начал у конца прежней — продолжает её
     const id = old ? old.id : g().addTrim({ kind: sel, path: e.id, t0: t, t1: t + .0005, color: it.color ? color : null });
-    lay = { id, e, old, t0: from, t, vis: t, x, y, sum: 0, spd: 0, kind: sel, color, moved: false }; ctx.audio?.play('pin', { gain: .6 }); ctx.haptic?.('tick'); log('event', 'trim.start', sel + '@' + e.id);
+    lay = { id, e, old, floor: trayTop(), t0: from, t, vis: t, x, y, sum: 0, spd: 0, kind: sel, color, moved: false }; ctx.audio?.play('pin', { gain: .6 }); ctx.haptic?.('tick'); log('event', 'trim.start', sel + '@' + e.id);
   }
   function put(l) { const a = Math.min(l.t0, l.vis), b = Math.max(l.t0, l.vis, a + .0005); g().setTrim(l.id, { t0: a, t1: b }); }
   /** Лента идёт за пальцем; у бока героиня поворачивается ему навстречу. */
   function follow(l, dt) {
     const e = l.e, q = edges.nearest(e, l.x, l.y, l.t, true); if (q.d < LAY.keep + 40) { let d = q.t - l.t; if (e.closed) d -= Math.round(d); l.t += clamp(d, -LAY.window, LAY.window); if (!e.closed) l.t = clamp(l.t); }
     const was = l.vis; l.vis = damp(l.vis, l.t, LAY.follow, dt); const run = Math.abs(l.vis - was) * e.length; l.sum += run; l.spd = damp(l.spd, run / Math.max(dt, 1e-3), 12, dt); beat(l); put(l);
-    const way = Math.sign(l.t - l.t0), f = Math.min(edges.facing(e, l.t), edges.facing(e, l.t + way * LAY.ahead / 2), edges.facing(e, l.t + way * LAY.ahead)), w = way && e.closed ? LAY.turn * smooth(LAY.edge, LAY.side, f) : 0; edges.point(e, l.t, P);
+    const way = Math.sign(l.t - l.t0), f = Math.min(edges.facing(e, l.t), edges.facing(e, l.t + way * LAY.ahead / 2), edges.facing(e, l.t + way * LAY.ahead)), sx = edges.screenX(e, l.t), off = sx - ctx.stage.w / 2, rim = (edges.screenX(e, l.t + way * .03) - sx) * off > 0 ? smooth(...LAY.rim, Math.abs(off) / ctx.stage.w) : 0, w = way && e.id !== 'center' ? LAY.turn * Math.max(rim, smooth(LAY.edge, LAY.side, f)) : 0; edges.point(e, l.t, P);
     if (w > .02) turn.push((e.id[1] === 'u' ? -Math.sign(P.x - ctx.heroine.group.position.x) : -way) * w * dt);     // край идёт по u — героиня поворачивается ему навстречу
-    if (e.closed && Math.abs(l.t - l.t0) >= LAY.close) shut(l);
+    const sy = edges.screenY(e, l.t + way * .03); if (sy > l.floor - LAY.sink) panGoal = Math.min(1, panGoal + LAY.pan * dt); else if (sy < LAY.rise) panGoal = Math.max(0, panGoal - LAY.pan * dt);
+    if (Math.abs(l.t - l.t0) >= LAY.close) shut(l);
   }
   function beat(l) { while (l.sum > LAY.beat) { l.sum -= LAY.beat; l.n = (l.n || 0) + 1; ctx.audio?.play('lace', { gain: clamp(.25 + l.spd * .5, .25, .8), rate: clamp(.9 + l.spd * .25, .9, 1.35), n: l.n }); if (l.n % 3 === 0) ctx.haptic?.('stitch'); } }
-  /** Замкнулась: последний кусочек дотягивается сам, по краю пробегает свет. */
+  /** Замкнулась (или дошла до конца незамкнутого края): последний кусочек дотягивается сам, по краю пробегает свет. */
   function shut(l) {
-    const s = Math.sign(l.t - l.t0) || 1; l.vis = l.t = l.t0 + s; put(l); lay = null; ride = null; commit(l); ctx.audio?.play('perfect'); ctx.haptic?.('big'); edges.point(l.e, l.t0, P); ctx.stage.fx.ring(P, { r: .12 });
+    const s = Math.sign(l.t - l.t0) || 1; if (!l.e.closed) l.t0 = s > 0 ? 0 : 1; l.vis = l.t = l.t0 + s; put(l); lay = null; ride = null; commit(l); ctx.audio?.play('perfect'); ctx.haptic?.('big'); edges.point(l.e, l.t0, P); ctx.stage.fx.ring(P, { r: .12 });
     for (let i = 0; i < 10; i++) timers.after(i * .035, () => { edges.point(l.e, l.t0 + s * i / 10, P); ctx.stage.fx.sparkle(P, { n: 4, size: .8, spread: .03 }); }); timers.after(.5, () => turn.to(0, 2.6)); log('event', 'trim.closed', l.kind + '@' + l.e.id);
   }
   function commit(l) {
@@ -166,7 +192,7 @@ export function createDecor(ctx) {
 
   // ── лоток: вытянул предмет — он сразу на платье под пальцем; ленту — ведёт к краю ──
   function onPull(id, x, y, phase) {
-    if (phase === 'start') { if (!open().has(id)) return false; if (sel !== id) choose(id); noHint(); pulled = { trim: isTrim(id) }; if (!pulled.trim) { ctx.stage.project(P.set(0, lerp(1.0, .3, pan), 0), S); const q = pinAt(S.x, S.y); if (q) { hold = { id: addAt(q), fresh: true, out: false }; carry(x, y); } } return false; }
+    if (phase === 'start') { if (!open().has(id)) return false; endShow(); if (sel !== id) choose(id); noHint(); pulled = { trim: isTrim(id) }; if (!pulled.trim) { ctx.stage.project(P.set(0, lerp(1.0, .3, pan), 0), S); const q = pinAt(S.x, S.y); if (q) { hold = { id: addAt(q), fresh: true, out: false }; carry(x, y); } } return false; }
     if (!pulled) return; if (phase === 'move') { if (hold) carry(x, y); else if (pulled.trim) { if (!lay) { const n = edgeAt(x, y - 10, 34); if (n) { begin(n.e, n.t, x, y); arms(true); } } else { lay.x = x; lay.y = y; lay.moved = true; } } return; }
     pulled = null; if (hold) drop(x, y); else if (lay) release();
   }
@@ -174,6 +200,7 @@ export function createDecor(ctx) {
 
   function pointer(type, x, y, now) {
     if (type === 'down') {
+      if (show) return endShow();
       cx = x; cy = y; mode = null; press = null; ride = null; const id = g().pickDecor(ctx.stage.ray(x, y)); if (id && grab(id)) return;
       ctx.stage.project(tip.pos, S); if (tip.on && Math.hypot(S.x - x, S.y - y) < 34) { mode = 'tip'; panGoal = panGoal > .5 ? 0 : 1; ctx.audio?.play('tap'); ctx.haptic?.('tick'); return; }
       if (isTrim(sel)) { const n = edgeAt(x, y); if (n) { begin(n.e, n.t, x, y); return; } } press = { x, y, at: now }; turn.down(x, now); return;
@@ -193,8 +220,8 @@ export function createDecor(ctx) {
     for (let i = pops.length - 1; i >= 0; i--) { const p = pops[i]; p.t = Math.min(1, p.t + dt / LAY.pop); const u = p.t - 1, k = 1 + 2.7 * u * u * u + 1.7 * u * u; g().setDecor(p.id, { scale: lerp(p.a, p.b, k) }); if (p.t >= 1) pops.splice(i, 1); }
     if (lookTill > 0) { lookTill -= dt; if (lookTill <= 0) ctx.heroine.look(null); }
     // Камера между лифом и подолом: ведётся вертикальным свайпом или латунной точкой внизу.
-    if (Math.abs(pan - panGoal) > .0015) { pan = damp(pan, panGoal, 7, dt); const k = pan, a = VIEW.top, b = VIEW.low; ctx.stage.rig.free(cp.set(0, lerp(a.pos[1], b.pos[1], k), lerp(a.pos[2], b.pos[2], k)), ca.set(0, lerp(a.at[1], b.at[1], k), 0), lerp(a.fov, b.fov, k), .12); }
-    const trims = isTrim(sel), hot = lay ? lay.e.id : ride ? ride.e.id : null; edges.draw(dt, now, trims && !hold, hot);
+    if (Math.abs(pan - panGoal) > .0015) { pan = damp(pan, panGoal, 7, dt); const k = pan, a = top, b = VIEW.low; ctx.stage.rig.free(cp.set(0, lerp(a.pos[1], b.pos[1], k), lerp(a.pos[2], b.pos[2], k)), ca.set(0, lerp(a.at[1], b.at[1], k), 0), lerp(a.fov, b.fov, k), .12); }
+    const trims = isTrim(sel), hot = lay ? lay.e.id : ride ? ride.e.id : null; edges.draw(dt, now, trims && !hold && !show, hot); if (show) t0 = now;
     const born = clamp((now - t0 - .9) / .4); tip.on = born > .5 && !lay && !hold; if (tip.on) { const r = ctx.stage.ray(ctx.stage.w * .5, trayTop() - 96).ray, k = (0 - r.origin.z + 1.2) / r.direction.z; tip.pos.copy(r.origin).addScaledVector(r.direction, Math.max(.6, k)); }
     points.set(0, tip.pos, born * .8, .5, tip.on ? .95 : 0, panGoal > .5 ? 1 : 2); points.set(1, tip.pos, 0, 0, 0, 0); points.flush(now);
     if (hinted) { const e = edges.get('neck') || edges.list[0]; if (e?.id) { edges.point(e, e.closed ? -.09 : .2, P); ctx.stage.project(P, S); const x = S.x, y = S.y; edges.point(e, e.closed ? .09 : .6, P); ctx.stage.project(P, S); ctx.ui.hint({ kind: 'drag', from: { x, y }, to: { x: S.x, y: S.y } }); } }
@@ -206,20 +233,22 @@ export function createDecor(ctx) {
     enter(p) {
       const r = ++run; order = p.order; undo = []; pops = []; lay = ride = hold = press = pulled = last = null; mode = null; pan = panGoal = 0; t0 = -1; acted = busyArms = false; lookTill = 0; timers.clear(); turn.reset(); joy.begin(order); talk.begin(order);
       // Сшито: сперва вся она в новом платье и реплика, камера тем временем подъезжает к лифу. Работать можно с первого кадра.
-      const { stage: st, heroine: h } = ctx; st.setScene('atelier', { dur: 0 }); st.rig.shot('full', { dur: 0 }); st.rig.free(cp.set(...VIEW.top.pos), ca.set(...VIEW.top.at), VIEW.top.fov, LAY.come); h.play('look', { fade: 0 }); h.face('smile', 0); h.look(null); timers.after(.3, () => talk.say('sewn')); edges.refresh(); edges.sample(0); (st.air || st.scene).add(edges.mesh); points.show();
-      ctx.ui.coins(ctx.save.coins); choose(p.tutorial ? 'lace_scallop' : first()); ctx.ui.next({ enabled: true, icon: 'check', onTap: () => finish({}) }); if (p.tutorial) timers.after(LAY.come + .2, () => { if (r === run && !acted) hinted = true; });
+      const { stage: st, heroine: h } = ctx, word = ctx.core.handsGrade?.('seam', p.dress.craft?.seam ?? 0)?.word ?? 1, D = SEAM; st.setScene('atelier', { dur: 0 }); top = topView(ctx); st.rig.shot('full', { dur: 0 }); h.play('look', { fade: 0 }); h.face(word === 2 ? 'joy' : 'smile', 0); h.look(null); show = !talk.said('sewn'); const ready = show ? D.wait + D.go + D.hold + D.back : LAY.come;
+      if (show) { timers.after(.3, () => talk.say('sewn', null, WORDS[word])); timers.after(D.wait, () => { if (show) atSeam(-1, D.go); }); timers.after(D.wait + D.go, () => { if (show) atSeam(1, D.hold); }); timers.after(D.wait + D.go + D.hold, () => endShow(D.back)); if (word === 2) timers.after(ready + D.joy, () => h.face('smile', .6)); } else st.rig.free(cp.set(...top.pos), ca.set(...top.at), top.fov, LAY.come);
+      edges.refresh(); edges.sample(0); (st.air || st.scene).add(edges.mesh); points.show();
+      ctx.ui.coins(ctx.save.coins); pick(p.tutorial ? 'lace_scallop' : first()); ctx.ui.next({ enabled: true, icon: 'check', onTap: () => finish({}) }); if (p.tutorial) timers.after(ready + .2, () => { if (r === run && !acted) hinted = true; });
       return new Promise((q) => { done = q; });
     },
     pointer, update,
     /** Бот: кружево по вырезу само, потом то, о чём просили. */
     async auto() {
-      const r = run, o = open(), w = order.wishes, ok = () => r === run; choose('lace_scallop'); const e = edges.get('neck') || edges.list[0]; begin(e, 0, 0, 0); release(); await timers.wait(LAY.ride + .4); if (!ok()) return;
+      const r = run, o = open(), w = order.wishes, ok = () => r === run; while (show && ok()) await timers.wait(.1); if (!ok()) return; choose('lace_scallop'); const e = edges.get('neck') || edges.list[0]; begin(e, 0, 0, 0); release(); await timers.wait(LAY.ride + .4); if (!ok()) return;
       const pin = async (kind, u, v) => { if (!o.has(kind)) return; choose(kind); g().at('waist', 0, S3); place({ part: 'bodice', u, v, pos: S3.pos }); await timers.wait(.35); };
       if (w.includes('pearls') && o.has('pearls')) { choose('pearls'); begin(edges.get('waist') || e, 0, 0, 0); release(); await timers.wait(LAY.ride + .3); if (!ok()) return; }
       if (w.includes('bow')) await pin('bow_silk', 0, .93); if (!ok()) return; if (w.includes('flowers')) for (const [u, v] of [[.90, .80], [.95, .90]]) { await pin('rose_silk', u, v); if (!ok()) return; } if (w.includes('shine')) await pin('gem_drop', 0, .2);
       await timers.wait(1); if (ok()) finish({});
     },
-    leave() { run++; done = null; if (lay) g().removeTrim(lay.id); lay = ride = hold = press = pulled = null; undo = []; for (const p of pops) g().setDecor(p.id, { scale: p.b > .6 ? 1 : p.b }); pops = []; hinted = false; timers.clear(); talk.hush(); edges.mesh.removeFromParent(); points.hide(); turn.stop(); rustle.stop(); ctx.heroine?.look(null); ctx.ui.tray(null); ctx.ui.chips(null); ctx.ui.next(null); ctx.ui.hint(null); ctx.ui.coins(null); },
+    leave() { run++; done = null; show = false; if (lay) g().removeTrim(lay.id); lay = ride = hold = press = pulled = null; undo = []; for (const p of pops) g().setDecor(p.id, { scale: p.b > .6 ? 1 : p.b }); pops = []; hinted = false; timers.clear(); talk.hush(); edges.mesh.removeFromParent(); points.hide(); turn.stop(); rustle.stop(); ctx.heroine?.look(null); ctx.ui.tray(null); ctx.ui.chips(null); ctx.ui.next(null); ctx.ui.hint(null); ctx.ui.coins(null); },
   };
 }
 const S3 = { pos: new THREE.Vector3(), normal: new THREE.Vector3(), tangent: new THREE.Vector3() };

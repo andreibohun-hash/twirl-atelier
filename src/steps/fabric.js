@@ -198,13 +198,14 @@ export function createTalk(ctx) {
   const queue = []; let order = null, on = false, till = 0;
   return {
     begin(o) { order = o; queue.length = 0; recall(ctx, o, false); },
-    /** ok — спросить перед самым показом, в силе ли ещё повод. */
-    say(what, ok = null) { if (!memo.said.has(what) && LINES[order?.client]?.[what] && !queue.some((q) => q.what === what)) queue.push({ what, ok, by: null }); },
+    /** what — повод: каждый звучит раз за заказ; ok — спросить перед самым показом, в силе ли он ещё; line — какими словами, если их несколько. */
+    say(what, ok = null, line = what) { const L = LINES[order?.client] || {}; if (!memo.said.has(what) && (L[line] || L[what]) && !queue.some((q) => q.what === what)) queue.push({ what, line: L[line] ? line : what, ok, by: null }); },
+    said: (what) => memo.said.has(what),
     /** now — время шага. */
     update(now) {
       for (const q of queue) q.by ??= now + SAY.wait;
       if (on && now >= till) { on = false; till = now + SAY.gap; ctx.ui.bubble?.(null); }
-      while (!on && queue.length && now >= till) { const q = queue.shift(); if (now > q.by || q.ok && !q.ok()) continue; on = true; till = now + SAY.hold; memo.said.add(q.what); ctx.ui.bubble?.(LINES[order.client][q.what], order.client); log('event', 'say', q.what); }
+      while (!on && queue.length && now >= till) { const q = queue.shift(); if (now > q.by || q.ok && !q.ok()) continue; on = true; till = now + SAY.hold; memo.said.add(q.what); ctx.ui.bubble?.(LINES[order.client][q.line], order.client); log('event', 'say', q.line); }
     },
     /** Замолчать: ушли из шага или сейчас будет реплика важнее. */
     hush() { queue.length = 0; till = 0; if (on) { on = false; ctx.ui.bubble?.(null); } },

@@ -7,6 +7,7 @@ import { PLATE_CAM, WALL_Z, TABLE_SIZE } from './places.js';
 const FLOOR_PX = 256;        // буфер пола: R — свет ключа, G — контактное затенение
 const CONTACT_PX = 128, CONTACT_H = .42;   // съёмка снизу: всё, что ниже 42 см над полом, темнит пол
 const BOKEH_W = 270, BOKEH_R = 30;         // размытый двойник задника: ширина и радиус кружка в пикселях задника
+const ZOOM_MAX = 2.6;        // насколько рисунок может вырасти, чтобы закрыть широкий кадр: пику твирла нужно до 2,1
 
 const setVS = `
 varying vec3 vDir; uniform mat4 uInvVP; uniform vec3 uCam; uniform mat3 uSetRot;
@@ -16,7 +17,7 @@ const setFS = `
 #ifndef saturate
 #define saturate( a ) clamp( a, 0., 1. )
 #endif
-varying vec3 vDir; uniform vec3 uCamSet; uniform mat4 uPlateVP; uniform float uWallZ;
+varying vec3 vDir; uniform vec3 uCamSet; uniform mat4 uPlateVP; uniform float uWallZ, uZoom, uJoin;   // uJoin: высота линии пола на рисунке
 uniform sampler2D tA, tB, tBokA, tBokB, tTable, tFloor, tRefl; uniform float uPlateMix, uFocus, uTableA, uTableB, uFade;
 uniform vec4 uRect; uniform mat4 uReflVP; uniform mat3 uSetInv; uniform vec4 uRefl; // uRefl: сила, размытие, есть ли, радиус фигуры
 uniform vec3 uShTint, uFig; uniform vec4 uSh; uniform vec2 uGlow; uniform vec2 uReflPx; uniform vec4 uBack, uShaft; uniform vec3 uTone; uniform float uAsp, uTime, uDeep; // uDeep: за краем пола земля продолжается (сад) — тень идёт по ней дальше
@@ -45,7 +46,9 @@ void main() {
   float table = mix( uTableA, uTableB, uPlateMix );
   bool onFloor = F.z > uWallZ && tf < 60.;
   vec3 P = onFloor ? F : W;
-  vec4 q = uPlateVP * vec4( P, 1. ); vec2 qn = q.xy / q.w, u = mirror( qn * .5 + .5 ), out2 = max( abs( qn ) - 1., 0. );
+  // камера смотрит шире рисунка (твирл) — он растёт от линии пола и закрывает кадр, см. cover(). Пол растёт только вширь: отблески на нём остаются прямыми, а плиты не едут под ногами
+  vec4 q = uPlateVP * vec4( P, 1. ); vec2 qn = q.xy / q.w; qn.x /= uZoom; if ( ! onFloor ) qn.y = uJoin + ( qn.y - uJoin ) / uZoom;
+  vec2 u = mirror( qn * .5 + .5 ), out2 = max( abs( qn ) - 1., 0. );
   float far = onFloor ? smoothstep( .2, 2.6, - P.z ) : 1.;
   col = plate( u, max( uFocus * far, .9 * smoothstep( 0., .22, max( out2.x, out2.y ) ) ) );  // за краем рисунка он отражается зеркально — там размыт, как передний план
   if ( table > .001 ) { // столешница: своя картинка в метрах, за дальним краем — размытая мастерская
@@ -117,7 +120,7 @@ export function createSet(renderer) {
   const ctRT = rt(CONTACT_PX, CONTACT_PX, { depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); ctRT.texture.name = 'floor.contact';
   const U = {
     uInvVP: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uCamSet: { value: new THREE.Vector3() }, uSetRot: { value: new THREE.Matrix3() }, uSetInv: { value: new THREE.Matrix3() },
-    uPlateVP: { value: plateVP }, uWallZ: { value: WALL_Z }, tA: { value: gray }, tB: { value: gray }, tBokA: { value: gray }, tBokB: { value: gray }, tTable: { value: gray }, tFloor: { value: white }, tRefl: { value: white },
+    uPlateVP: { value: plateVP }, uWallZ: { value: WALL_Z }, uZoom: { value: 1 }, uJoin: { value: new THREE.Vector3(0, 0, WALL_Z).applyMatrix4(plateVP).y }, tA: { value: gray }, tB: { value: gray }, tBokA: { value: gray }, tBokB: { value: gray }, tTable: { value: gray }, tFloor: { value: white }, tRefl: { value: white },
     uPlateMix: { value: 1 }, uFocus: { value: 0 }, uTableA: { value: 0 }, uTableB: { value: 0 }, uFade: { value: 1 }, uRect: { value: new THREE.Vector4(0, 0, 4.4, 0) }, uReflVP: { value: new THREE.Matrix4() },
     uRefl: { value: new THREE.Vector4(0, 2, 0, .4) }, uShTint: { value: new THREE.Color(.4, .3, .35) }, uBack: { value: new THREE.Vector4(.6, .8, .4, .2) }, uTone: { value: new THREE.Color(1, 1, 1) }, uShaft: { value: new THREE.Vector4(1, .85, .6, 0) }, uAsp: { value: .46 }, uTime: { value: 0 }, uDeep: { value: 0 }, uPx: { value: new THREE.Vector2(.001, .001) }, uFig: { value: new THREE.Vector3() }, uSh: { value: new THREE.Vector4(.6, .5, .5, 0) }, uGlow: { value: new THREE.Vector2(1.5, 1.5) }, uReflPx: { value: new THREE.Vector2(.004, .002) },
   };
@@ -135,11 +138,20 @@ export function createSet(renderer) {
   const ctCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, CONTACT_H); ctCam.up.set(0, 0, 1);
   const ctMat = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }); ctMat.name = 'contact'; ctMat.blending = THREE.NoBlending;
   ctMat.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace(/gl_FragColor = vec4\( vec3\( 1\.0 - fragCoordZ \), opacity \);/, 'gl_FragColor = vec4( pow( 1. - gl_FragCoord.z, 1.6 ), 0., 0., 1. );'); };
-  const black = new THREE.Color(0), oldC = new THREE.Color();
+  const black = new THREE.Color(0), oldC = new THREE.Color(), ray = new THREE.Vector3();
 
   return {
     mesh, U, FU, floorRT, ctRT, tri,
     rect: U.uRect.value,
+    /** Во сколько раз вырастить рисунок, чтобы он закрыл стену в этом кадре: проверяем верхние углы и бока. Звать после uInvVP, uCam, uCamSet. */
+    cover() {
+      let s = 1; const c = U.uCamSet.value, j = U.uJoin.value;
+      for (let i = 0; i < 4; i++) {
+        ray.set(i & 1 ? 1 : -1, i & 2 ? 1 : 0, 1).applyMatrix4(U.uInvVP.value).sub(U.uCam.value).applyMatrix3(U.uSetRot.value); if (ray.z > -1e-3) continue;
+        ray.multiplyScalar((WALL_Z - c.z) / ray.z).add(c).applyMatrix4(plateVP); s = Math.max(s, Math.abs(ray.x), (ray.y - j) / (1 - j));
+      }
+      U.uZoom.value = Math.min(s, ZOOM_MAX);
+    },
     /** Контакт: снять фигуру снизу. shadow — заодно обновить карту тени ключа (она рисуется в начале того же прохода). */
     contact(scene, shadow = false) {
       const r = U.uRect.value, s = r.z / 2; ctCam.left = -s; ctCam.right = s; ctCam.top = s; ctCam.bottom = -s; ctCam.position.set(r.x, -.002, r.y); ctCam.rotation.set(Math.PI / 2, 0, 0); ctCam.updateProjectionMatrix(); ctCam.updateMatrixWorld();

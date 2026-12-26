@@ -1,5 +1,6 @@
 // garment-trim.js — отделка по краям и декор. Каждый кадр едет за путём на деформированной ткани: кружево свисает с подола
-// и чуть запаздывает, оборка идёт волной из своей ткани, жемчуг — инстансами, декор качается маятником на точке крепления.
+// и чуть запаздывает, оборка идёт волной из своей ткани, жемчуг — инстансами, гирлянды качаются дугами, аппликация лежит на складках,
+// декор качается маятником на точке крепления.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { TRIMS, DECOR, byId } from './data.js';
@@ -11,66 +12,165 @@ export const LAY = {
   lace_flora:   { hang: true, rows: 5, step: .018, lift: .0022, lag: 1, fall: .30 },
   feather_soft: { hang: true, rows: 4, step: .020, lift: .006, lag: .8, fall: .15, shells: [[0, .2, 1], [-.010, .75, .9], [.012, 1.25, .8]] },   // слои пуха: [откуда, отворот наружу, длина]
   ruffle_self:  { hang: true, rows: 5, step: .0065, lift: .0035, lag: .8, fall: .25, wave: .046, amp: .20 },   // wave — длина волны, м; amp — высота к ширине
-  ribbon_satin: { hang: false, rows: 3, step: .016, lift: .0024, inset: .010 },
-  braid_gold:   { hang: false, rows: 4, step: .012, lift: .0034, inset: .008, dome: .0016 },
-  pearls:       { hang: false, bead: .0050, step: .0125, lift: .0040, inset: .007, max: 420 },
+  ribbon_satin: { rows: 4, step: .016, lift: .0028, inset: .010 },
+  braid_gold:   { rows: 4, step: .012, lift: .0034, inset: .008, dome: .0016 },
+  pearls:       { bead: .0050, step: .0125, lift: .0040, inset: .007, max: 420 },
+  garland_pearl: {                                   // нить дугами: бусина, шаг, провис к пролёту, жемчужина в стыке и капля под ней, м
+    bead: .0041, step: .0093, sag: .44, joint: .0074, drop: [.0034, .0056], max: 1100, arcs: 48, drag: 1.6,
+    at: { hem: [1.2, -.030, true], tier: [1.1, -.004], over: [1.05, -.004], neck: [.62, .004], waist: [1, .002], cuff: [.55, -.006], center: [.6, 0] },   // пролёт к repeat; где точки подвеса, м от линии; true — вся дуга выше края
+  },
+  applique_rose: { rows: 20, step: .020, lift: .0024, most: { hem: 1, tier: 1, over: .60, neck: .46, waist: .56, cuff: .60, center: .40 } },   // рисунок по самой ткани; most — наибольшая высота к ширине полосы
 };
 const MAXC = 420, LAG = { k: 30, max: .75 };       // столбцов в полосе не больше; скорость догоняния 1/с и предел отхода (доля ширины)
-const v = () => new THREE.Vector3(), P0 = v(), N0 = v(), T0 = v(), A0 = v(), D0 = v(), W0 = v(), Q0 = v();
+const BELT = { up: .58, step: .008, reach: 4 };     // пояс: какая доля выше шва, шаг, м; на сколько столбцов в стороны ищем гребень сборки
+const v = () => new THREE.Vector3(), P0 = v(), N0 = v(), T0 = v(), A0 = v(), D0 = v(), W0 = v(), Q0 = v(), L0 = {}, G9 = 9.81;
 
-/** Полоса или нить вдоль пути. lines — пути платья (garment.js): line.place(L, d, pos, nor, tan) кладёт точку в d метрах ниже края. */
-export class Trim {
-  constructor(spec, M, fabricOf) {
-    this.spec = spec; this.M = M; this.fabricOf = fabricOf; this.def = byId(TRIMS, spec.kind) || TRIMS[0]; this.lay = LAY[this.def.id]; this.pearl = this.def.id === 'pearls'; this.dirty = true; this.fresh = true; this.key = '';
-    const lay = this.lay; this.shells = lay.shells || [[0, 0, 1]]; const n = this.n = this.pearl ? lay.max : MAXC; this.L = Array.from({ length: n + 1 }, () => ({})); this.sAt = new Float32Array(n + 1);
-    if (this.pearl) { const g = new THREE.SphereGeometry(1, 10, 7); this.mesh = new THREE.InstancedMesh(g, null, n); this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.mesh.instanceMatrix.array.fill(0); for (let i = 0; i < n; i++) this.mesh.instanceMatrix.array[i * 16 + 15] = 1; }
-    else {
-      const rows = this.rows = lay.rows, sh = this.shells.length, m = (n + 1) * rows * sh, g = new THREE.BufferGeometry(); for (const [k, s] of [['position', 3], ['normal', 3], ['tangent', 4], ['uv', 2], ['uv1', 2], ['aux', 4]]) { const a = new THREE.BufferAttribute(new Float32Array(m * s), s); if (s > 2) a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, a); this[k] = a.array; }
-      const ix = []; for (let c = 0; c < n; c++) for (let q = 0; q < sh; q++) for (let r = 0; r < rows - 1; r++) { const a = ((q * rows + r) * (n + 1)) + c, b = a + n + 1; ix.push(a, b, a + 1, a + 1, b, b + 1); } g.setIndex(ix); this.per = (rows - 1) * 6 * sh; for (let i = 0; i < m; i++) { this.uv1[i * 2] = this.uv1[i * 2 + 1] = .5; this.aux[i * 4 + 1] = 1; this.aux[i * 4 + 2] = 1; this.tangent[i * 4 + 3] = 1; }
-      this.free = new Float32Array((n + 1) * 3); this.mesh = new THREE.Mesh(g); g.boundingSphere = new THREE.Sphere(v(), 9);
-    }
-    this.mesh.frustumCulled = false; this.mesh.name = 'trim:' + spec.kind; this.mesh.castShadow = !this.pearl && lay.hang; this.mesh.receiveShadow = true; this.paint(); const r = mulberry32(spec.seed || 5); this.jit = Float32Array.from({ length: 64 }, () => r() - .5);
-  }
-  paint() { const f = this.def.id === 'ruffle_self' ? this.fabricOf(this.spec.path) : null, key = (this.spec.color || '') + '|' + (f || ''); if (key === this.key && this.mesh.material) return; this.key = key; const m = this.M ? this.M.trim(this.def.id, { color: this.spec.color || undefined, fabric: f || undefined }) : new THREE.MeshStandardMaterial({ color: this.spec.color || this.def.color || '#fff', side: 2 }); this.mesh.material = m; if (m.userData.depth) this.mesh.customDepthMaterial = m.userData.depth; }
-  dispose() { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); if (this.mesh.isInstancedMesh) this.mesh.dispose(); }
-
-  /** Разложить столбцы по длине пути поровну: зовётся при смене формы и концов полосы, а не каждый кадр. */
-  layout(line) {
-    const { spec, lay, n, L, sAt } = this; const t0 = spec.t0 || 0, t1 = Math.max(t0 + 1e-4, spec.t1 == null ? 1 : spec.t1), K = 160, cum = this.cum || (this.cum = new Float32Array(K + 1)); let s = 0; for (let i = 0; i <= K; i++) { line.at(lerp(t0, t1, i / K), P0); if (i) s += P0.distanceTo(Q0); cum[i] = s; Q0.copy(P0); } this.len = s;
-    const full = line.closed && t1 - t0 > .999, cols = this.used = clamp(Math.round(s / lay.step), 2, n); this.full = full; let q = 0; for (let c = 0; c <= cols; c++) { const d = s * c / cols; while (q < K - 1 && cum[q + 1] < d) q++; const h = cum[q + 1] - cum[q]; line.locate(lerp(t0, t1, (q + (h > 1e-9 ? (d - cum[q]) / h : 0)) / K), L[c]); sAt[c] = d; }
-    if (this.pearl) { this.mesh.count = full ? cols : cols + 1; return; } const { rows, uv, aux } = this, w = this.def.width, W = n + 1, rep = this.def.art ? (full ? s / Math.max(1, Math.round(s / this.def.repeat)) : this.def.repeat) : 1, cloth = !this.def.art, wave = lay.wave ? s / Math.max(3, Math.round(s / lay.wave)) : 0; this.waveLen = wave;
-    this.shells.forEach((sh, q2) => { for (let r = 0; r < rows; r++) for (let c = 0; c <= cols; c++) { const i = (q2 * rows + r) * W + c, f = r / (rows - 1); if (cloth) { uv[i * 2] = lay.wave ? sAt[c] * 1.8 : f * w; uv[i * 2 + 1] = lay.wave ? f * w : sAt[c]; aux[i * 4] = lay.wave ? (1 - f) * .9 : 0; aux[i * 4 + 1] = lay.wave ? (1 - f) * w + .001 : Math.min(f, 1 - f) * w + .0135; } else { uv[i * 2] = sAt[c] / rep + q2 * .37; uv[i * 2 + 1] = 1 - f; } } });
-    const g = this.mesh.geometry; g.setDrawRange(0, cols * this.per); g.attributes.uv.needsUpdate = g.attributes.aux.needsUpdate = true;
-  }
-
-  step(line, dt) {
-    const show = !!line && line.live; this.mesh.visible = show; if (!show) { this.fresh = true; return; } if (this.dirty || this.ver !== line.ver) { this.layout(line); this.dirty = false; this.ver = line.ver; }
-    const { lay, L, used, spec } = this, w = this.def.width, edge = line.kind;
-    if (this.pearl) { const a = this.mesh.instanceMatrix.array, r = lay.bead, d = edge === 'neck' ? lay.inset * .5 : edge === 'waist' ? 0 : edge === 'center' ? 0 : -lay.inset; for (let c = 0, e = this.mesh.count; c < e; c++) { line.place(L[c], d, P0, N0, T0); const i = c * 16; a[i] = a[i + 5] = a[i + 10] = r; a[i + 12] = P0.x + N0.x * lay.lift; a[i + 13] = P0.y + N0.y * lay.lift; a[i + 14] = P0.z + N0.z * lay.lift; } this.mesh.instanceMatrix.needsUpdate = true; return; }
-    const { rows, position: P, normal: N, tangent: T, free } = this, W = this.n + 1, hang = lay.hang && (edge === 'hem' || edge === 'cuff'), jit = this.jit, wv = this.waveLen, kd = 1 - Math.exp(-LAG.k * dt), upTrim = lay.hang && edge === 'waist';
-    for (let q = 0; q < this.shells.length; q++) {
-      const [d0, turn, len] = this.shells[q], ww = w * len;
-      for (let c = 0; c <= used; c++) {
-        const l = L[c]; let ph = 0, am = 0; if (wv) { const s = this.sAt[c] / wv, k = Math.floor(s) & 63; ph = s * TAU + jit[k] * .9; am = lay.amp * ww * (1 + jit[(k + 9) & 63] * .7); }
-        if (hang) {
-          line.place(l, d0 - .003, P0, N0, T0); line.along(l, A0);
-          D0.copy(T0); D0.y -= lay.fall; if (turn) D0.addScaledVector(N0, turn); D0.normalize(); const i3 = c * 3, tx = P0.x + D0.x * ww, ty = P0.y + D0.y * ww, tz = P0.z + D0.z * ww;
-          if (q === 0) { if (this.fresh) { free[i3] = tx; free[i3 + 1] = ty; free[i3 + 2] = tz; } let ex = free[i3] - tx, ey = free[i3 + 1] - ty, ez = free[i3 + 2] - tz; const el = Math.sqrt(ex * ex + ey * ey + ez * ez), mx = ww * LAG.max; if (el > mx) { const k = mx / el; ex *= k; ey *= k; ez *= k; } ex -= ex * kd; ey -= ey * kd; ez -= ez * kd; free[i3] = tx + ex; free[i3 + 1] = ty + ey; free[i3 + 2] = tz + ez; }
-          D0.x += (free[i3] - (q ? 0 : tx)) * (q ? 0 : lay.lag / ww); D0.y += (free[i3 + 1] - (q ? 0 : ty)) * (q ? 0 : lay.lag / ww); D0.z += (free[i3 + 2] - (q ? 0 : tz)) * (q ? 0 : lay.lag / ww); D0.normalize(); W0.crossVectors(D0, A0).normalize(); if (W0.dot(N0) < 0 && !turn) W0.negate();
-          for (let r = 0; r < rows; r++) { const f = r / (rows - 1), i = ((q * rows + r) * W + c) * 3, b = am * smooth(-.15, 1, f), o = lay.lift * (1 - f * .6) + b * (1 + Math.cos(ph)) * .8, e = b * .7 * Math.sin(ph * 2); let y = P0.y + D0.y * ww * f + W0.y * o + A0.y * e, x = P0.x + D0.x * ww * f + W0.x * o + A0.x * e, z = P0.z + D0.z * ww * f + W0.z * o + A0.z * e; if (y < .003) { const k = .003 - y; x += N0.x * k; z += N0.z * k; y = .003; } P[i] = x; P[i + 1] = y; P[i + 2] = z; }
-        } else {
-          const base = edge === 'neck' ? (lay.hang ? 0 : lay.inset * .3) : edge === 'waist' ? (lay.hang ? 0 : -ww / 2) : edge === 'center' ? -ww / 2 : -(ww + lay.inset);
-          for (let r = 0; r < rows; r++) { const f = r / (rows - 1), i = ((q * rows + r) * W + c) * 3; line.place(l, d0 + base + ww * f, P0, N0, T0); let o = lay.lift + (lay.dome || 0) * (1 - (2 * f - 1) ** 2) + turn * ww * f * .5; if (wv || upTrim) { const b = am * smooth(-.1, 1, f); o += b * (1 + Math.cos(ph)) + ww * .12 * f; line.along(l, A0); P0.addScaledVector(A0, b * .6 * Math.sin(ph * 2)); } P[i] = P0.x + N0.x * o; P[i + 1] = P0.y + N0.y * o; P[i + 2] = P0.z + N0.z * o; }
-        }
-      }
-      // нормали по самой полосе; касательная — вдоль нити: у ленты нить идёт вдоль пути, у оборки — поперёк
-      const alongGrain = !lay.wave, o0 = q * rows * W; for (let r = 0; r < rows; r++) for (let c = 0; c <= used; c++) {
-        const i = o0 + r * W + c, l = this.full && c === 0 ? o0 + r * W + used - 1 : c ? i - 1 : i, e = this.full && c === used ? o0 + r * W + 1 : c < used ? i + 1 : i, a = r ? i - W : i, b = r < rows - 1 ? i + W : i, ux = P[e * 3] - P[l * 3], uy = P[e * 3 + 1] - P[l * 3 + 1], uz = P[e * 3 + 2] - P[l * 3 + 2], dx = P[b * 3] - P[a * 3], dy = P[b * 3 + 1] - P[a * 3 + 1], dz = P[b * 3 + 2] - P[a * 3 + 2];
-        const nx = dy * uz - dz * uy, ny = dz * ux - dx * uz, nz = dx * uy - dy * ux, k = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz + 1e-20); N[i * 3] = nx * k; N[i * 3 + 1] = ny * k; N[i * 3 + 2] = nz * k; const gx = alongGrain ? ux : dx, gy = alongGrain ? uy : dy, gz = alongGrain ? uz : dz, h = 1 / Math.sqrt(gx * gx + gy * gy + gz * gz + 1e-20); T[i * 4] = gx * h; T[i * 4 + 1] = gy * h; T[i * 4 + 2] = gz * h; }
-    }
-    this.fresh = false; const at = this.mesh.geometry.attributes; at.position.needsUpdate = at.normal.needsUpdate = at.tangent.needsUpdate = true; void spec;
+// ───────────────────────────── места и линейка ─────────────────────────────
+/** Места на платье, найденные заранее: пока форма та же, кадр только читает готовую поверхность. */
+export class Spots {
+  constructor(n) { this.S = new Array(n).fill(null); this.a = new Int32Array(n); this.w = new Float32Array(n * 4); }
+  put(i, L) { const { s, t, surf: S } = L, o = i * 4, w = this.w; this.S[i] = S; this.a[i] = L.r * S.mu + L.c; w[o] = (1 - s) * (1 - t); w[o + 1] = s * (1 - t); w[o + 2] = (1 - s) * t; w[o + 3] = s * t; for (let k = 0; k < 4; k++) if (w[o + k] > .9995) { this.a[i] += (k & 1) + (k >> 1) * S.mu; w[o] = 2; } }   // 2 — место ровно в вершине
+  read(i, pos, nor, tan) {
+    const S = this.S[i], o = i * 4, w = this.w, w0 = w[o], a = this.a[i], P = S.position, N = S.normal, T = S.tangent; if (w0 === 2) { pos.set(P[a * 3], P[a * 3 + 1], P[a * 3 + 2]); if (nor) nor.set(N[a * 3], N[a * 3 + 1], N[a * 3 + 2]); if (tan) tan.set(T[a * 4], T[a * 4 + 1], T[a * 4 + 2]); return; }
+    const w1 = w[o + 1], w2 = w[o + 2], w3 = w[o + 3], a3 = a * 3, b3 = a3 + 3, c3 = (a + S.mu) * 3, d3 = c3 + 3; pos.set(P[a3] * w0 + P[b3] * w1 + P[c3] * w2 + P[d3] * w3, P[a3 + 1] * w0 + P[b3 + 1] * w1 + P[c3 + 1] * w2 + P[d3 + 1] * w3, P[a3 + 2] * w0 + P[b3 + 2] * w1 + P[c3 + 2] * w2 + P[d3 + 2] * w3);
+    if (nor) nor.set(N[a3] * w0 + N[b3] * w1 + N[c3] * w2 + N[d3] * w3, N[a3 + 1] * w0 + N[b3 + 1] * w1 + N[c3 + 1] * w2 + N[d3 + 1] * w3, N[a3 + 2] * w0 + N[b3 + 2] * w1 + N[c3 + 2] * w2 + N[d3 + 2] * w3).normalize();
+    if (tan) { const a4 = a * 4, b4 = a4 + 4, c4 = (a + S.mu) * 4, d4 = c4 + 4; tan.set(T[a4] * w0 + T[b4] * w1 + T[c4] * w2 + T[d4] * w3, T[a4 + 1] * w0 + T[b4 + 1] * w1 + T[c4 + 1] * w2 + T[d4 + 1] * w3, T[a4 + 2] * w0 + T[b4 + 2] * w1 + T[c4 + 2] * w2 + T[d4 + 2] * w3).normalize(); }
   }
 }
+const K = 160, RP = new Float32Array((K + 1) * 3), RS = new Float32Array((K + 1) * 3), HALF = 6;
+/** Линейка вдоль пути от t0 до t1: в cum — метры до каждой из K+1 меток. flat — без складок (так видит глаз), иначе по самой ткани. */
+function rule(line, t0, t1, full, cum, flat) {
+  for (let i = 0; i <= K; i++) { line.at(lerp(t0, t1, i / K), P0); RP[i * 3] = P0.x; RP[i * 3 + 1] = P0.y; RP[i * 3 + 2] = P0.z; } let A = RP;
+  if (flat) { A = RS; for (let i = 0; i <= K; i++) { const m = full ? HALF : Math.min(HALF, i, K - i); let x = 0, y = 0, z = 0; for (let k = -m; k <= m; k++) { const o = (full ? (i + k + K) % K : i + k) * 3; x += RP[o]; y += RP[o + 1]; z += RP[o + 2]; } const n = 2 * m + 1; RS[i * 3] = x / n; RS[i * 3 + 1] = y / n; RS[i * 3 + 2] = z / n; } }
+  let s = 0; cum[0] = 0; for (let i = 1; i <= K; i++) { const a = i * 3; s += Math.hypot(A[a] - A[a - 3], A[a + 1] - A[a - 2], A[a + 2] - A[a - 1]); cum[i] = s; } return s;
+}
+/** Доля пути, до которой ровно d метров по линейке. */
+const mark = (cum, d) => { let a = 0, b = K; while (b - a > 1) { const m = (a + b) >> 1; if (cum[m] <= d) a = m; else b = m; } const h = cum[b] - cum[a]; return (a + (h > 1e-9 ? clamp((d - cum[a]) / h) : 0)) / K; };
+
+// ───────────────────────────── отделка ─────────────────────────────
+/** Общее для всех видов. Путь (garment.js): line.find(t, d, out) — место в d метрах от линии: + вниз или наружу, − вверх или внутрь; line.at — точка самой линии. */
+class Trim {
+  constructor(spec, M, fabricOf) { this.spec = spec; this.M = M; this.fabricOf = fabricOf; this.def = byId(TRIMS, spec.kind) || TRIMS[0]; this.lay = LAY[this.def.id]; this.dirty = this.fresh = true; this.key = ''; this.cum = new Float32Array(K + 1); this.build(); this.mesh.frustumCulled = false; this.mesh.name = 'trim:' + spec.kind; this.mesh.receiveShadow = true; this.paint(); }
+  paint() { const own = this.def.id === 'ruffle_self' ? this.fabricOf(this.spec.path) : null, key = (this.spec.color || '') + '|' + (own || ''); if (key === this.key && this.mesh.material) return; this.key = key; const id = this.lay.arcs ? 'pearls' : this.def.id, m = this.M ? this.M.trim(id, { color: this.spec.color || undefined, fabric: own || undefined }) : new THREE.MeshStandardMaterial({ color: this.spec.color || this.def.color || '#fff', side: 2 }); this.mesh.material = m; if (m.userData.depth) this.mesh.customDepthMaterial = m.userData.depth; }
+  step(line, dt, far) { const show = !!line && line.live; this.mesh.visible = show; if (!show) { this.fresh = true; return; } if (this.dirty || this.ver !== line.ver) { this.span(line); this.layout(line); this.dirty = false; this.ver = line.ver; } this.move(line, dt, far); this.fresh = false; }
+  span(line) { const { spec } = this; this.t0 = spec.t0 || 0; this.t1 = Math.max(this.t0 + 1e-4, spec.t1 == null ? 1 : spec.t1); this.full = line.closed && this.t1 - this.t0 > .999; }
+  dispose() { this.mesh.removeFromParent(); this.mesh.geometry.dispose(); if (this.mesh.isInstancedMesh) this.mesh.dispose(); }
+  /** Сетка полосы: n+1 столбцов, rows строк; номера идут столбцами, поэтому длину меняет только drawRange. */
+  strip(n, rows, sheets = 1) {
+    const m = (n + 1) * rows * sheets, g = new THREE.BufferGeometry(); for (const [k, s] of [['position', 3], ['normal', 3], ['tangent', 4], ['uv', 2], ['uv1', 2], ['aux', 4]]) { const a = new THREE.BufferAttribute(new Float32Array(m * s), s); if (s > 2) a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, a); this[k] = a.array; }
+    const ix = []; for (let c = 0; c < n; c++) for (let q = 0; q < sheets; q++) for (let r = 0; r < rows - 1; r++) { const a = (q * rows + r) * (n + 1) + c, b = a + n + 1; ix.push(a, b, a + 1, a + 1, b, b + 1); } g.setIndex(ix); this.per = (rows - 1) * 6 * sheets; for (let i = 0; i < m; i++) { this.uv1[i * 2] = this.uv1[i * 2 + 1] = .5; this.aux[i * 4 + 1] = 1; this.aux[i * 4 + 2] = 1; this.tangent[i * 4 + 3] = 1; }
+    g.boundingSphere = new THREE.Sphere(v(), 9); this.mesh = new THREE.Mesh(g);
+  }
+  sent() { const at = this.mesh.geometry.attributes; at.position.needsUpdate = at.normal.needsUpdate = at.tangent.needsUpdate = true; }
+}
+
+/** Кружево, пух, оборка, лента, тесьма: полоса вдоль пути. */
+class Strip extends Trim {
+  build() { const { lay } = this, W = MAXC + 1; this.shells = lay.shells || [[0, 0, 1]]; const m = W * lay.rows * this.shells.length; this.strip(MAXC, lay.rows, this.shells.length); this.mesh.castShadow = !!lay.hang; this.sAt = new Float32Array(W); this.at = new Spots(m); this.seam = new Spots(W); this.b = new Float32Array(W * 3); this.bn = new Float32Array(W * 3); this.bt = new Float32Array(W * 3); this.free = new Float32Array(W * 3); this.away = new Float32Array(W * 3); this.h = new Float32Array(W); this.h2 = new Float32Array(W); const r = mulberry32(this.spec.seed || 5); this.jit = Float32Array.from({ length: 64 }, () => r() - .5); }
+  /** Разложить столбцы по длине пути поровну: зовётся при смене формы и концов полосы, а не каждый кадр. */
+  layout(line) {
+    const { lay, def, t0, t1, full, cum, sAt, at, uv, aux, shells } = this, w = def.width, { rows } = lay, W = MAXC + 1, edge = line.kind, s = rule(line, t0, t1, full, cum, false), belt = this.belt = edge === 'waist' && !lay.hang, cols = this.used = clamp(Math.round(s / (belt ? BELT.step : lay.step)), 2, MAXC);
+    this.falls = lay.hang && (edge === 'hem' || edge === 'tier' || edge === 'cuff'); this.rise = lay.hang && edge === 'waist' ? .12 : 0; this.over = edge === 'over' ? .0022 : 0; const from = (ww) => (edge === 'neck' ? (lay.hang ? 0 : lay.inset * .3) : edge === 'waist' ? (lay.hang ? 0 : -ww * BELT.up) : edge === 'center' ? -ww / 2 : edge === 'over' && lay.hang ? -.004 : -(ww + lay.inset)); this.d0 = from(w);
+    for (let c = 0; c <= cols; c++) { const t = lerp(t0, t1, mark(cum, s * c / cols)); sAt[c] = s * c / cols; shells.forEach(([d0, , len], q) => { for (let r = 0; r < rows; r++) { if (this.falls && r) break; line.find(t, this.falls ? d0 - .003 : d0 + from(w * len) + w * len * r / (rows - 1), L0); at.put((q * rows + r) * W + c, L0); } }); if (belt) { line.find(t, 0, L0); this.seam.put(c, L0); } }
+    const rep = def.art ? (full ? s / Math.max(1, Math.round(s / def.repeat)) : def.repeat) : 1, wave = this.waveLen = lay.wave ? s / Math.max(3, Math.round(s / lay.wave)) : 0;
+    shells.forEach((_, q) => { for (let r = 0; r < rows; r++) for (let c = 0; c <= cols; c++) { const i = (q * rows + r) * W + c, f = r / (rows - 1); if (!def.art) { uv[i * 2] = wave ? sAt[c] * 1.8 : f * w; uv[i * 2 + 1] = wave ? f * w : sAt[c]; aux[i * 4] = wave ? (1 - f) * .9 : 0; aux[i * 4 + 1] = wave ? (1 - f) * w + .001 : Math.min(f, 1 - f) * w + .0135; } else { uv[i * 2] = sAt[c] / rep + q * .37; uv[i * 2 + 1] = 1 - f; } } });
+    const g = this.mesh.geometry; g.setDrawRange(0, cols * this.per); g.attributes.uv.needsUpdate = g.attributes.aux.needsUpdate = true;
+  }
+  /** Прочитать строку мест: точки, нормали и нити — в рабочие массивы. */
+  row(S, o) { const { used, b, bn, bt } = this; for (let c = 0, i = 0; c <= used; c++, i += 3) { S.read(o + c, P0, N0, T0); b[i] = P0.x; b[i + 1] = P0.y; b[i + 2] = P0.z; bn[i] = N0.x; bn[i + 1] = N0.y; bn[i + 2] = N0.z; bt[i] = T0.x; bt[i + 1] = T0.y; bt[i + 2] = T0.z; } }
+  /** Направление вдоль полосы в столбце c последней прочитанной строки. */
+  along(c) { const { b, used, full } = this, l = (c ? c - 1 : full ? used - 1 : 0) * 3, e = (c < used ? c + 1 : full ? 1 : used) * 3; return A0.set(b[e] - b[l], b[e + 1] - b[l + 1], b[e + 2] - b[l + 2]).normalize(); }
+  phase(c, ww) { const s = this.sAt[c] / this.waveLen, k = Math.floor(s) & 63; this.ph = s * TAU + this.jit[k] * .9; this.am = this.lay.amp * ww * (1 + this.jit[(k + 9) & 63] * .7); }
+  move(line, dt) { const w = this.def.width; for (let q = 0; q < this.shells.length; q++) { const ww = w * this.shells[q][2]; if (this.falls) this.fall(q, ww, dt); else this.lie(q, ww); if (this.belt) this.gird(ww); this.shade(q); } this.sent(); }
+  /** Свисает с края; первый слой запаздывает за тканью, остальные идут за ним. */
+  fall(q, ww, dt) {
+    const { lay, used, b, bn, bt, free, away, position: P, at } = this, W = MAXC + 1, { rows } = lay, turn = this.shells[q][1], kd = 1 - Math.exp(-LAG.k * dt), wave = this.waveLen; this.row(at, q * rows * W); this.ph = this.am = 0;
+    for (let c = 0; c <= used; c++) {
+      const i3 = c * 3; P0.set(b[i3], b[i3 + 1], b[i3 + 2]); N0.set(bn[i3], bn[i3 + 1], bn[i3 + 2]); this.along(c); if (wave) this.phase(c, ww); const { ph, am } = this; D0.set(bt[i3], bt[i3 + 1] - lay.fall, bt[i3 + 2]); if (turn) D0.addScaledVector(N0, turn); D0.normalize();
+      if (q === 0) { const tx = P0.x + D0.x * ww, ty = P0.y + D0.y * ww, tz = P0.z + D0.z * ww; if (this.fresh) { free[i3] = tx; free[i3 + 1] = ty; free[i3 + 2] = tz; } let ex = free[i3] - tx, ey = free[i3 + 1] - ty, ez = free[i3 + 2] - tz; const el = Math.sqrt(ex * ex + ey * ey + ez * ez), mx = ww * LAG.max, k = (1 - kd) * (el > mx ? mx / el : 1); ex *= k; ey *= k; ez *= k; free[i3] = tx + ex; free[i3 + 1] = ty + ey; free[i3 + 2] = tz + ez; const g = lay.lag / ww; away[i3] = ex * g; away[i3 + 1] = ey * g; away[i3 + 2] = ez * g; }
+      D0.x += away[i3]; D0.y += away[i3 + 1]; D0.z += away[i3 + 2]; D0.normalize(); W0.crossVectors(D0, A0).normalize(); if (W0.dot(N0) < 0 && !turn) W0.negate();
+      for (let r = 0; r < rows; r++) { const f = r / (rows - 1), i = ((q * rows + r) * W + c) * 3, a = am * smooth(-.15, 1, f), o = lay.lift * (1 - f * .6) + a * (1 + Math.cos(ph)) * .8, e = a * .7 * Math.sin(ph * 2); let y = P0.y + D0.y * ww * f + W0.y * o + A0.y * e, x = P0.x + D0.x * ww * f + W0.x * o + A0.x * e, z = P0.z + D0.z * ww * f + W0.z * o + A0.z * e; if (y < .003) { const k = .003 - y; x += N0.x * k; z += N0.z * k; y = .003; } P[i] = x; P[i + 1] = y; P[i + 2] = z; }
+    }
+  }
+  /** Лежит на ткани; у талии кружево отходит от неё юбочкой. */
+  lie(q, ww) {
+    const { lay, used, b, bn, position: P, at, rise } = this, W = MAXC + 1, { rows } = lay, turn = this.shells[q][1], wave = this.waveLen;
+    for (let r = 0; r < rows; r++) { const f = r / (rows - 1), o0 = (q * rows + r) * W; this.row(at, o0); for (let c = 0; c <= used; c++) { const j = c * 3, i = (o0 + c) * 3; let o = lay.lift + this.over + (lay.dome || 0) * (1 - (2 * f - 1) ** 2) + turn * ww * f * .5 + ww * rise * f, e = 0; if (wave) { this.phase(c, ww); const a = this.am * smooth(-.1, 1, f); o += a * (1 + Math.cos(this.ph)); e = a * .6 * Math.sin(this.ph * 2); this.along(c); } P[i] = b[j] + bn[j] * o + A0.x * e; P[i + 1] = b[j + 1] + bn[j + 1] * o + A0.y * e; P[i + 2] = b[j + 2] + bn[j + 2] * o + A0.z * e; } }
+  }
+  /** Пояс ниже шва идёт по огибающей сборки, а не ныряет в каждую складку: гребни остаются под ним. */
+  gird(ww) {
+    const { lay, used, b, bn, position: P, h, h2, full } = this, W = MAXC + 1, { rows } = lay, m = BELT.reach; this.row(this.seam, 0);
+    for (let r = 0; r < rows; r++) { const d = this.d0 + ww * r / (rows - 1); if (d <= 0) continue; const o = r * W * 3, wrap = (c) => (full ? (c + used) % used : clamp(c, 0, used)); for (let c = 0; c <= used; c++) { const j = c * 3; h[c] = (P[o + j] - b[j]) * bn[j] + (P[o + j + 1] - b[j + 1]) * bn[j + 1] + (P[o + j + 2] - b[j + 2]) * bn[j + 2]; }
+      for (let c = 0; c <= used; c++) { let k = -1; for (let q = -m; q <= m; q++) { const x = h[wrap(c + q)]; if (x > k) k = x; } h2[c] = k; } for (let c = 0; c <= used; c++) { const j = c * 3; let k = 0; for (let q = -m; q <= m; q++) k += h2[wrap(c + q)]; k = Math.max(lay.lift, k / (2 * m + 1)); const y = -bn[j + 1], nx = bn[j] * y, ny = 1 + bn[j + 1] * y, nz = bn[j + 2] * y, l = d / Math.sqrt(nx * nx + ny * ny + nz * nz + 1e-9); P[o + j] = b[j] + bn[j] * k - nx * l; P[o + j + 1] = b[j + 1] + bn[j + 1] * k - ny * l; P[o + j + 2] = b[j + 2] + bn[j + 2] * k - nz * l; } }
+  }
+  /** Нормали по самой полосе; касательная — вдоль нити: у ленты нить идёт вдоль пути, у оборки — поперёк. */
+  shade(q) {
+    const { lay, used, full, position: P, normal: N, tangent: T } = this, W = MAXC + 1, { rows } = lay, along = !lay.wave, o0 = q * rows * W; for (let r = 0; r < rows; r++) for (let c = 0; c <= used; c++) {
+      const i = o0 + r * W + c, l = full && c === 0 ? o0 + r * W + used - 1 : c ? i - 1 : i, e = full && c === used ? o0 + r * W + 1 : c < used ? i + 1 : i, a = r ? i - W : i, b = r < rows - 1 ? i + W : i, ux = P[e * 3] - P[l * 3], uy = P[e * 3 + 1] - P[l * 3 + 1], uz = P[e * 3 + 2] - P[l * 3 + 2], dx = P[b * 3] - P[a * 3], dy = P[b * 3 + 1] - P[a * 3 + 1], dz = P[b * 3 + 2] - P[a * 3 + 2];
+      const nx = dy * uz - dz * uy, ny = dz * ux - dx * uz, nz = dx * uy - dy * ux, k = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz + 1e-20); N[i * 3] = nx * k; N[i * 3 + 1] = ny * k; N[i * 3 + 2] = nz * k; const gx = along ? ux : dx, gy = along ? uy : dy, gz = along ? uz : dz, h = 1 / Math.sqrt(gx * gx + gy * gy + gz * gz + 1e-20); T[i * 4] = gx * h; T[i * 4 + 1] = gy * h; T[i * 4 + 2] = gz * h; }
+  }
+}
+
+/** Аппликация: рисунок лежит на ткани и растёт от края внутрь. Её сетка — вершины самой ткани, поэтому складки её нигде не протыкают. */
+class Print extends Trim {
+  build() { const { rows } = this.lay; this.strip(MAXC, rows); this.at = new Spots((MAXC + 1) * rows); }
+  layout(line) {
+    const { lay, def, t0, t1, full, cum, at, uv } = this, { rows } = lay, W = MAXC + 1, edge = line.kind, w = Math.min(def.width * (lay.most[edge] || .6), line.room() * .96), size = w / def.width, down = edge === 'neck' ? 1 : -1, s = rule(line, t0, t1, full, cum, true), rep = full ? s / Math.max(1, Math.round(s / (def.repeat * size))) : def.repeat * size, S = line.grid ? line.surf : null, T = this.ts || (this.ts = new Float32Array(W)); let n = 0; const add = (t) => { if (n <= MAXC && (!n || t - T[n - 1] > 1e-5)) T[n++] = t; };
+    add(t0); if (S) { for (let k = Math.floor(t0); k <= Math.floor(t1); k++) for (let c = 0; c < S.mu; c++) { const t = S.uCol[c] + k; if (t > t0 && t < t1) add(t); } } else { const m = clamp(Math.round(s / lay.step), 2, MAXC - 1); for (let c = 1; c < m; c++) add(lerp(t0, t1, mark(cum, s * c / m))); } if (n > MAXC) n = MAXC; T[n++] = t1; const cols = this.used = n - 1;
+    // строки: по строкам самой ткани от края внутрь; у частой сетки — через одну или две
+    const v0 = S ? line.v0() : 0, R = this.rs || (this.rs = new Float32Array(rows)); if (S) { let e = down > 0 ? 0 : S.mv - 1; const len = line.len(.25), far = Math.abs(S.vRow[clamp(e + down * 8, 0, S.mv - 1)] - v0) * len / 8, by = Math.max(1, Math.ceil(w / (rows - 2) / Math.max(1e-4, far))); while (Math.abs(S.vRow[e] - v0) < 1e-5 && e + down >= 0 && e + down < S.mv && Math.abs(S.vRow[e + down] - v0) < 1e-5) e += down; for (let r = 0; r < rows; r++) R[r] = S.vRow[clamp(e + down * by * r, 0, S.mv - 1)]; }
+    for (let c = 0; c <= cols; c++) { const t = T[c], g = clamp((t - t0) / (t1 - t0)) * K, k = Math.min(K - 1, g | 0), x = lerp(cum[k], cum[k + 1], g - k) / rep, len = S ? line.len(t) : 1; for (let r = 0; r < rows; r++) { const d = S ? Math.abs(R[r] - v0) * len : w * r / (rows - 1), i = r * W + c; line.find(t, down * d, L0); at.put(i, L0); uv[i * 2] = x; uv[i * 2 + 1] = Math.min(.996, d / w); } }
+    const g = this.mesh.geometry; g.setDrawRange(0, cols * this.per); g.attributes.uv.needsUpdate = true; this.high = lay.lift + (S ? 0 : .0022);
+  }
+  move() { const { at, used, high, position: P, normal: N, tangent: T } = this, { rows } = this.lay, W = MAXC + 1; for (let r = 0; r < rows; r++) for (let c = 0; c <= used; c++) { const i = r * W + c, j = i * 3; at.read(i, P0, N0, T0); P[j] = P0.x + N0.x * high; P[j + 1] = P0.y + N0.y * high; P[j + 2] = P0.z + N0.z * high; N[j] = N0.x; N[j + 1] = N0.y; N[j + 2] = N0.z; T[i * 4] = T0.x; T[i * 4 + 1] = T0.y; T[i * 4 + 2] = T0.z; } this.sent(); }
+}
+
+const BALL = [new THREE.SphereGeometry(1, 9, 7), new THREE.SphereGeometry(1, 6, 4)];   // бусина вблизи и издали: на фигуре целиком она в шесть точек экрана
+/** Жемчуг нитью по ткани. */
+class Beads extends Trim {
+  build() { const n = this.lay.max, m = this.mesh = new THREE.InstancedMesh(BALL[0], null, n), a = m.instanceMatrix.array; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); a.fill(0); for (let i = 0; i < n; i++) a[i * 16 + 15] = 1; m.castShadow = false; this.at = new Spots(n); this.live = 0; m.onBeforeRender = (r, s, cam) => { m.count = cam.isPerspectiveCamera && cam.name !== 'mirror' ? this.live : 0; }; }   // в размытом отражении и в контактной тени бусин не видно
+  dispose() { this.mesh.removeFromParent(); this.mesh.dispose(); }
+  layout(line) { const { lay, t0, t1, full, cum, at } = this, edge = line.kind, d = edge === 'neck' ? lay.inset * .5 : edge === 'waist' || edge === 'center' ? 0 : -lay.inset, s = rule(line, t0, t1, full, cum, false), cols = clamp(Math.round(s / lay.step), 2, lay.max - 1); this.live = full ? cols : cols + 1; for (let c = 0; c < this.live; c++) { line.find(lerp(t0, t1, mark(cum, s * c / cols)), d, L0); at.put(c, L0); } }
+  ball(i, x, y, z, r) { const a = this.mesh.instanceMatrix.array, o = i * 16; a[o] = a[o + 5] = a[o + 10] = r; a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; }
+  move(line, dt, far) { const { lay, at, live } = this, h = lay.lift; for (let c = 0; c < live; c++) { at.read(c, P0, N0); this.ball(c, P0.x + N0.x * h, P0.y + N0.y * h, P0.z + N0.z * h, lay.bead); } this.sent(far); }
+  sent(far) { this.mesh.geometry = BALL[far ? 1 : 0]; this.mesh.instanceMatrix.needsUpdate = true; }
+}
+
+/** Гирлянда: нить провисает дугами между точками подвеса. Середина дуги — маятник на нити своей длины, бусины не заходят в ткань. */
+class Swags extends Beads {
+  build() { super.build(); const { arcs } = this.lay; this.hook = new Spots(arcs + 1); this.low = new Spots(arcs); this.A = new Float32Array((arcs + 1) * 3); this.X = new Float32Array(arcs * 3); this.V = new Float32Array(arcs * 3); this.mid = new Float32Array(arcs * 3); this.len = new Float32Array(arcs); this.q = new Float32Array(64); this.c = new Float32Array(64 * 5); }
+  layout(line) {
+    const { lay, def, t0, t1, full, cum, at, hook, low } = this, [size, up0, whole] = lay.at[line.kind] || lay.at.hem, s = rule(line, t0, t1, full, cum, true), n = this.n = clamp(Math.round(s / (def.repeat * size)), 1, lay.arcs), span = s / n, sag = span * lay.sag, up = whole ? up0 - sag : up0, T = this.ts || (this.ts = new Float32Array(lay.arcs + 1)); this.sag = sag;
+    // точки подвеса — на гребнях складок рядом с ровной разметкой
+    let mx = 0, mz = 0; for (let i = 0; i < K; i++) { mx += RP[i * 3] / K; mz += RP[i * 3 + 2] / K; } const ring = full && (line.kind === 'hem' || line.kind === 'tier'); for (let k = 0; k <= n; k++) { let t = lerp(t0, t1, mark(cum, span * k)); if (ring && k && k < n) { let b = -1, bt = t; for (let j = -4; j <= 4; j++) { const x = t + j * .055 * (t1 - t0) / n; line.find(x, up, L0); L0.surf.sample(L0, P0); const r = Math.hypot(P0.x - mx, P0.z - mz) - Math.abs(j) * .0012; if (r > b) { b = r; bt = x; } } t = bt; } T[k] = t; line.find(t, up, L0); hook.put(k, L0); }
+    // бусины по дуге поровну: таблица долей q для параболы этого провиса
+    const L = Math.hypot(span, sag * 2.3), room = Math.floor((lay.max - 3 * (n + 1)) / n), N = this.N = clamp(Math.round(L / lay.step), 4, Math.min(62, room)), F = (q) => { let a = 0; for (let i = 0; i < 24; i++) { const x = (i + .5) / 24 * q; a += Math.hypot(span, 4 * sag * (1 - 2 * x)) * q / 24; } return a; }, all = F(1); for (let j = 0; j < N; j++) { let a = 0, b = 1; for (let i = 0; i < 16; i++) { const m = (a + b) / 2; if (F(m) < all * j / N) a = m; else b = m; } this.q[j] = (a + b) / 2; }
+    for (let k = 0; k < n; k++) { for (let j = 1; j < N; j++) { const q = this.q[j]; line.find(lerp(T[k], T[k + 1], q), up + sag * 4 * q * (1 - q), L0); at.put(k * N + j, L0); } line.find((T[k] + T[k + 1]) / 2, up + sag, L0); low.put(k, L0); hook.read(k, P0); hook.read(k + 1, Q0); this.len[k] = Math.hypot(P0.distanceTo(Q0), sag * 2.5); }
+    this.joints = n + (full ? 0 : 1); this.live = n * N + this.joints * 2;
+  }
+  move(line, dt, far) {
+    const { lay, n, N, at, hook, low, A, X, V, mid: M, len, q } = this, h = Math.min(dt, .04), damp = Math.exp(-lay.drag * h), iv = h > 1e-4 ? 1 / h : 0, up = lay.joint * .7;
+    for (let k = 0; k <= n; k++) { hook.read(k, P0, N0); const i = k * 3; A[i] = P0.x + N0.x * up; A[i + 1] = P0.y + N0.y * up; A[i + 2] = P0.z + N0.z * up; }
+    for (let k = 0; k < n; k++) {
+      const i = k * 3, ax = A[i], ay = A[i + 1], az = A[i + 2], bx = A[i + 3], by = A[i + 4], bz = A[i + 5], mx = (ax + bx) / 2, my = (ay + by) / 2, mz = (az + bz) / 2, cx = bx - ax, cy = by - ay, cz = bz - az, c2 = cx * cx + cy * cy + cz * cz, sag = .4 * Math.sqrt(Math.max(len[k] * len[k] - c2, 1e-5)) * (1 - .75 * cy * cy / (c2 + 1e-6)); if (this.fresh) { X[i] = mx; X[i + 1] = my - sag; X[i + 2] = mz; V[i] = V[i + 1] = V[i + 2] = 0; M[i] = mx; M[i + 1] = my; M[i + 2] = mz; }
+      const ux = clamp((mx - M[i]) * iv, -8, 8), uy = clamp((my - M[i + 1]) * iv, -8, 8), uz = clamp((mz - M[i + 2]) * iv, -8, 8); M[i] = mx; M[i + 1] = my; M[i + 2] = mz; const ox = X[i], oy = X[i + 1], oz = X[i + 2]; let x = ox + (ux + (V[i] - ux) * damp) * h, y = oy + (uy + (V[i + 1] - uy) * damp - G9 * h) * h, z = oz + (uz + (V[i + 2] - uz) * damp) * h, dx = x - mx, dy = y - my, dz = z - mz; const g = sag / Math.sqrt(dx * dx + dy * dy + dz * dz + 1e-9); x = mx + dx * g; y = my + dy * g; z = mz + dz * g;
+      // ткань под дугой: места бусин и общая нормаль без наклона отдельных складок — иначе бусина уходит вбок, под соседний гребень
+      const c = this.c; let nx = 0, ny = 0, nz = 0; for (let j = 1; j < N; j++) { at.read(k * N + j, P0, j % 3 === 2 ? N0 : null); c[j * 5] = P0.x - ax; c[j * 5 + 1] = P0.y - ay; c[j * 5 + 2] = P0.z - az; if (j % 3 === 2) { nx += N0.x; ny += N0.y; nz += N0.z; } }
+      const cl = 1 / Math.sqrt(c2 + 1e-9), vx = cx * cl, vy = cy * cl, vz = cz * cl; { const t = nx * vx + ny * vy + nz * vz; nx -= vx * t; ny -= vy * t; nz -= vz * t; const l = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz + 1e-9); nx *= l; ny *= l; nz *= l; }
+      low.read(k, P0); const e = (x - P0.x) * nx + (y - P0.y) * ny + (z - P0.z) * nz - lay.bead; if (e < 0) { x -= nx * e; y -= ny * e; z -= nz * e; } V[i] = clamp((x - ox) * iv, -8, 8); V[i + 1] = clamp((y - oy) * iv, -8, 8); V[i + 2] = clamp((z - oz) * iv, -8, 8); X[i] = x; X[i + 1] = y; X[i + 2] = z; if (!(x === x && V[i] === V[i])) { X[i] = mx; X[i + 1] = my - sag; X[i + 2] = mz; V[i] = V[i + 1] = V[i + 2] = 0; } dx = X[i] - mx; dy = X[i + 1] - my; dz = X[i + 2] - mz;
+      // нить ложится на самый высокий гребень в этом месте и натянута между гребнями, во впадины не ныряет
+      for (let j = 1; j < N; j++) { const o = j * 5, X0 = c[o], Y0 = c[o + 1], Z0 = c[o + 2]; c[o] = X0 * vx + Y0 * vy + Z0 * vz; c[o + 1] = X0 * nx + Y0 * ny + Z0 * nz; } const near = lay.step * 1.15, wn = dx * nx + dy * ny + dz * nz, wv = dx * vx + dy * vy + dz * vz, L = Math.sqrt(c2);
+      for (let j = 1; j < N; j++) { const f = q[j], w = 4 * f * (1 - f), s = f * L + w * wv; let m = -1; for (let t = Math.max(1, j - 9), t1 = Math.min(N - 1, j + 9); t <= t1; t++) { const g = c[t * 5] - s; if (g < near && g > -near && c[t * 5 + 1] > m) m = c[t * 5 + 1]; } c[j * 5 + 3] = c[j * 5 + 4] = w * wn; if (m > -1) c[j * 5 + 4] = Math.max(w * wn, m + lay.bead); } c[4] = c[N * 5 + 4] = 0;
+      for (let p = 0; p < 4; p++) for (let j = 1; j < N; j++) { const m = (c[j * 5 - 1] + c[j * 5 + 9]) * .5; if (m > c[j * 5 + 4]) c[j * 5 + 4] = m; }
+      for (let j = 1; j < N; j++) { const f = q[j], w = 4 * f * (1 - f), r = lay.bead * (.80 + .36 * w), o = c[j * 5 + 4] - c[j * 5 + 3], py = ay + cy * f + dy * w + ny * o; this.ball(k * N + j, ax + cx * f + dx * w + nx * o, py < r ? r : py, az + cz * f + dz * w + nz * o, r); } this.ball(k * N, ax, ay, az, lay.joint);
+    }
+    // стык: крупная жемчужина и капля под ней — висит туда же, куда соседняя дуга
+    const [r1, r2] = lay.drop, J = this.joints; for (let k = 0; k < J; k++) { const a = Math.min(k, n - 1) * 3, b = (k ? k - 1 : this.full ? n - 1 : 0) * 3, i = k * 3, o = n * N + k * 2; let dx = X[a] - M[a] + X[b] - M[b], dy = X[a + 1] - M[a + 1] + X[b + 1] - M[b + 1], dz = X[a + 2] - M[a + 2] + X[b + 2] - M[b + 2]; const l = 1 / Math.sqrt(dx * dx + dy * dy + dz * dz + 1e-9); dx *= l; dy *= l; dz *= l; hook.read(k, P0, N0); const s = dx * N0.x + dy * N0.y + dz * N0.z; if (s < 0) { dx -= N0.x * s; dy -= N0.y * s; dz -= N0.z * s; } const end = k === n, d1 = end ? 0 : lay.joint + r1 * .9, d2 = lay.joint + r1 * 1.7 + r2; this.ball(o, A[i] + dx * d1, A[i + 1] + dy * d1, A[i + 2] + dz * d1, end ? lay.joint : r1); this.ball(o + 1, A[i] + dx * d2, A[i + 1] + dy * d2, A[i + 2] + dz * d2, r2); }
+    this.sent(far);
+  }
+}
+/** Отделка нужного вида. */
+export const makeTrim = (spec, M, fabricOf) => { const id = (byId(TRIMS, spec.kind) || TRIMS[0]).id, L = LAY[id] || LAY.lace_scallop, T = L.arcs ? Swags : L.most ? Print : L.bead ? Beads : Strip; return new T(spec, M, fabricOf); };
 
 // ───────────────────────────── декор ─────────────────────────────
 const SWING = { f: 2.1, z: .16, k: .045, max: .55 };   // маятник: частота, затухание, рад на 1 м/с, предел

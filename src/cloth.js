@@ -22,8 +22,8 @@ export const CLOTH = {
   farMax: 2.2,               // м: дальше от талии точка не бывает — вернуть
 };
 
-const RY = 48;               // уровней в таблице опоры
-export const LEG_LEVELS = 40;
+export const RY = 48;               // уровней в таблице опоры
+export const LEG_LEVELS = 40, LEG_N = 12, HIP_D = 16;   // высот в таблице ног, чисел на высоту, сторон в таблице бёдер
 
 /** Опора: тело и подъюбник по высоте в системе таза, радиус — ряд cos kθ. Обновляет Skirt, читает Cloth. */
 export class Support {
@@ -32,8 +32,9 @@ export class Support {
     this.m0 = new Float32Array(12); this.m1 = new Float32Array(12); this.m = new Float32Array(12); this.d = new Float32Array(12);   // кадр таза: [xx xy xz | yx yy yz | zx zy zz | tx ty tz] — столбцы
     this.m0.set([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]); this.m1.set(this.m0); this.m.set(this.m0);
     this.sway = new Float32Array(4);                       // качание колокола: сдвиг подола x, z и скорость
-    this.legs0 = new Float32Array(LEG_LEVELS * 8); this.legs1 = new Float32Array(LEG_LEVELS * 8); this.legs = new Float32Array(LEG_LEVELS * 8);   // по высоте в системе таза: xl zl rl | xr zr rr | сплющивание z | —
-    this.hb0 = new Float32Array(RY * 4); this.hb1 = new Float32Array(RY * 4); this.hb = new Float32Array(RY * 4); this.hbMax = 0;   // сгиб бедра: прибавка радиуса по четырём сторонам (спина п/л, перёд п/л)
+    const legs = () => new Float32Array(LEG_LEVELS * LEG_N), hips = () => new Float32Array(RY * HIP_D);
+    this.legs0 = legs(); this.legs1 = legs(); this.legs = legs();   // по высоте в системе таза, на каждую ногу: центр x z, радиус и срез наклонённой трубы — матрица xx xz zz, сжимающая овал в круг
+    this.hb0 = hips(); this.hb1 = hips(); this.hb = hips(); this.lo = hips(); this.hbMax = 0;   // бёдра: на сколько живая кожа выходит за опору, по сторонам от переда по кругу; lo — насколько опора может отступить
     this.legTop = .9; this.legsOn = true;
   }
   /** Положение тела в доле t кадра: таз и ноги едут плавно, а не прыгают раз в кадр. */
@@ -183,7 +184,7 @@ export class Cloth {
           let q0 = Math.sqrt(q2 + 1e-10), dx = lx / q0, dz = zc / q0; const nx = su[c] * ct + cu[c] * st, nz = cu[c] * ct - su[c] * st; let side = dx * nx + dz * nz; if (side < .1) { dx = nx; dz = nz; q0 = side < 0 ? -q0 : q0 * side; }   // провалилась за ось — вытаскиваем на свою сторону
           const a = g * 6, e = a + 6, s = 1 - t, c2 = 2 * dz * dz - 1, c3 = 2 * dz * c2 - dz, c4 = 2 * c2 * c2 - 1, c5 = 2 * dz * c4 - c3;
           let R = lay + (F[a] * s + F[e] * t) + (F[a + 1] * s + F[e + 1] * t) * dz + (F[a + 2] * s + F[e + 2] * t) * c2 + (F[a + 3] * s + F[e + 3] * t) * c3 + (F[a + 4] * s + F[e + 4] * t) * c4 + (F[a + 5] * s + F[e + 5] * t) * c5;
-          if (hm > 0) { const h = g * 4, kx = dx > .588 ? 1 : dx < -.588 ? 0 : .5 + dx * .85, kz = dz > .8 ? 1 : dz < -.8 ? 0 : .5 + dz * .625; R += ((HB[h] * s + HB[h + 4] * t) * (1 - kx) + (HB[h + 1] * s + HB[h + 5] * t) * kx) * (1 - kz) + ((HB[h + 2] * s + HB[h + 6] * t) * (1 - kx) + (HB[h + 3] * s + HB[h + 7] * t) * kx) * kz; }   // бедро подаётся вперёд — кожа на сгибе едет за ним
+          if (hm > 0) { const ax = dx < 0 ? -dx : dx, az = dz < 0 ? -dz : dz, w0 = ax / (ax + az), w = (dz < 0 ? (dx < 0 ? 2 + w0 : 2 - w0) : dx < 0 ? 4 - w0 : w0) * (HIP_D / 4), j = w | 0, k = w - j, h = g * HIP_D, i0 = h + (j & HIP_D - 1), i1 = h + (j + 1 & HIP_D - 1); R += (HB[i0] * s + HB[i0 + HIP_D] * t) * (1 - k) + (HB[i1] * s + HB[i1 + HIP_D] * t) * k; }   // бедро сгибается или отводится — кожа едет за ним
           if (q0 >= R) continue;
           const sl = SL[g], kk = (KK[g] + (KK[g1] - KK[g]) * t) * (R - q0) / (1 + sl * sl), mxl = dx * kk, mzl = dz * kk, myl = sl * kk;   // толкаем по нормали стенки: на куполе ткань лежит, а не съезжает
           p[i] += x0 * mxl + y0 * myl + z0 * mzl; p[i + 1] += x1 * mxl + y1 * myl + z1 * mzl; p[i + 2] += x2 * mxl + y2 * myl + z2 * mzl;
@@ -195,9 +196,12 @@ export class Cloth {
         const L = S.legs, il = (LEG_LEVELS - 1) / S.legTop, end = nu * nv * 3, lay2 = K.layer + CLOTH.skin, lg = CLOTH.legGrip;
         for (let i = row; i < end; i += 3) {
           const X = p[i] - tx, Y = p[i + 1] - ty, Z = p[i + 2] - tz, ly = y0 * X + y1 * Y + y2 * Z, f = ly * il; if (f >= LEG_LEVELS - 1.001) continue;
-          const ff = f < 0 ? 0 : f, g = ff | 0, t = ff - g, a = g * 8, xl = L[a] + (L[a + 8] - L[a]) * t, zl = L[a + 1] + (L[a + 9] - L[a + 1]) * t, rl = L[a + 2] + (L[a + 10] - L[a + 2]) * t, xr = L[a + 3] + (L[a + 11] - L[a + 3]) * t, zr = L[a + 4] + (L[a + 12] - L[a + 4]) * t, rr = L[a + 5] + (L[a + 13] - L[a + 5]) * t, w = L[a + 6] + (L[a + 14] - L[a + 6]) * t;
-          const lx = x0 * X + x1 * Y + x2 * Z, lz = z0 * X + z1 * Y + z2 * Z, pz = lz * w, zl2 = zl * w, ex = xr - xl, ez = zr * w - zl2; let s = ((lx - xl) * ex + (pz - zl2) * ez) / (ex * ex + ez * ez + 1e-9); s = s < 0 ? 0 : s > 1 ? 1 : s; const R = rl + (rr - rl) * s + lay2, dx = lx - xl - ex * s, dz = pz - zl2 - ez * s, d2 = dx * dx + dz * dz; if (d2 >= R * R) continue;
-          const k = R / Math.sqrt(d2 + 1e-8) - 1, mx = dx * k, mz = dz * k / w, ax = p[i] + x0 * mx + z0 * mz, ay = p[i + 1] + x1 * mx + z1 * mz, az = p[i + 2] + x2 * mx + z2 * mz;
+          const ff = f < 0 ? 0 : f, g = ff | 0, t = ff - g, a = g * LEG_N, b = a + LEG_N, xl = L[a] + (L[b] - L[a]) * t, zl = L[a + 1] + (L[b + 1] - L[a + 1]) * t, rl = L[a + 2] + (L[b + 2] - L[a + 2]) * t, xr = L[a + 6] + (L[b + 6] - L[a + 6]) * t, zr = L[a + 7] + (L[b + 7] - L[a + 7]) * t, rr = L[a + 8] + (L[b + 8] - L[a + 8]) * t;
+          const la = L[a + 3] + (L[b + 3] - L[a + 3]) * t, lb = L[a + 4] + (L[b + 4] - L[a + 4]) * t, lc = L[a + 5] + (L[b + 5] - L[a + 5]) * t, ra = L[a + 9] + (L[b + 9] - L[a + 9]) * t, rb = L[a + 10] + (L[b + 10] - L[a + 10]) * t, rc = L[a + 11] + (L[b + 11] - L[a + 11]) * t;
+          // точка против пары труб: где она между ногами (s) — в средней мере, дальше овал этого места
+          const lx = x0 * X + x1 * Y + x2 * Z, lz = z0 * X + z1 * Y + z2 * Z, ex = xr - xl, ez = zr - zl, px = lx - xl, pz = lz - zl, ma = la + ra, mb = lb + rb, mc = lc + rc, ux = ma * ex + mb * ez, uz = mb * ex + mc * ez; let s = ((ma * px + mb * pz) * ux + (mb * px + mc * pz) * uz) / (ux * ux + uz * uz + 1e-9); s = s < 0 ? 0 : s > 1 ? 1 : s;
+          const R = rl + (rr - rl) * s + lay2, qx = px - ex * s, qz = pz - ez * s, ga = la + (ra - la) * s, gb = lb + (rb - lb) * s, gc = lc + (rc - lc) * s, dx = ga * qx + gb * qz, dz = gb * qx + gc * qz, d2 = dx * dx + dz * dz; if (d2 >= R * R) continue;
+          const k = R / Math.sqrt(d2 + 1e-8) - 1, mx = qx * k, mz = qz * k, ax = p[i] + x0 * mx + z0 * mz, ay = p[i + 1] + x1 * mx + z1 * mz, az = p[i + 2] + x2 * mx + z2 * mz;
           p[i] = ax - (ax - q[i] - d[0] * lx - d[3] * ly - d[6] * lz - d[9]) * lg; p[i + 1] = ay; p[i + 2] = az - (az - q[i + 2] - d[2] * lx - d[5] * ly - d[8] * lz - d[11]) * lg;   // нога едет вместе с тазом: трение — относительно неё, а не мира
         }
       }
@@ -208,11 +212,11 @@ export class Cloth {
 
   /** Верхний слой лежит на нижнем: сравниваем с точкой нижней сетки того же места кроя, по её нормали. */
   layerOver() {
-    const { p, nu, nv, twist } = this, U = this.under, B = U.cloth, bp = B.p, bn = B.nrm, bnu = B.nu, gap = U.gap, mapU = U.u, mapV = U.v, tw = B.twist;
+    const { p, nu, nv, twist } = this, U = this.under, B = U.cloth, bp = B.p, bn = B.nrm, bnu = B.nu, gaps = U.gaps, mapU = U.u, mapV = U.v, tw = B.twist;
     for (let r = 1; r < nv; r++) for (let c = 0; c < nu; c++) {
-      const i = (r * nu + c) * 3, fv = mapV[r * nu + c]; if (fv >= B.nv - 1) continue; const r0 = fv | 0, t = fv - r0; let fu = mapU[c] + (twist[r] - tw[r0]) / TAU * bnu; fu -= Math.floor(fu / bnu) * bnu; const c0 = (fu | 0) % bnu, s = fu - (fu | 0), c1 = c0 + 1 === bnu ? 0 : c0 + 1, a = (r0 * bnu + c0) * 3, b = (r0 * bnu + c1) * 3, e = a + bnu * 3, g = b + bnu * 3, w0 = (1 - s) * (1 - t), w1 = s * (1 - t), w2 = (1 - s) * t, w3 = s * t;
+      const i = (r * nu + c) * 3, fv = mapV[r * nu + c]; if (fv >= B.nv - 1) continue; const r0 = fv | 0, t = fv - r0; let fu = mapU[r * nu + c] + (twist[r] - tw[r0]) / TAU * bnu; fu -= Math.floor(fu / bnu) * bnu; const c0 = (fu | 0) % bnu, s = fu - (fu | 0), c1 = c0 + 1 === bnu ? 0 : c0 + 1, a = (r0 * bnu + c0) * 3, b = (r0 * bnu + c1) * 3, e = a + bnu * 3, g = b + bnu * 3, w0 = (1 - s) * (1 - t), w1 = s * (1 - t), w2 = (1 - s) * t, w3 = s * t;
       const x = bp[a] * w0 + bp[b] * w1 + bp[e] * w2 + bp[g] * w3, y = bp[a + 1] * w0 + bp[b + 1] * w1 + bp[e + 1] * w2 + bp[g + 1] * w3, z = bp[a + 2] * w0 + bp[b + 2] * w1 + bp[e + 2] * w2 + bp[g + 2] * w3, nx = bn[e] * .5 + bn[g] * .5, ny = bn[e + 1] * .5 + bn[g + 1] * .5, nz = bn[e + 2] * .5 + bn[g + 2] * .5;
-      const d = (p[i] - x) * nx + (p[i + 1] - y) * ny + (p[i + 2] - z) * nz, k = gap - d; if (k > 0) { const f = Math.min(k, .03) * .85; p[i] += nx * f; p[i + 1] += ny * f; p[i + 2] += nz * f; }
+      const d = (p[i] - x) * nx + (p[i + 1] - y) * ny + (p[i + 2] - z) * nz, k = gaps[r * nu + c] - d; if (k > 0) { const f = Math.min(k, .03) * .85; p[i] += nx * f; p[i + 1] += ny * f; p[i + 2] += nz * f; }
     }
   }
 

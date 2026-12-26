@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { FEEL, contour, cutNew, cutStep, handsBot, segAt } from '../craft.js';
 import { FAMILIES, FABRICS, byId } from '../data.js';
-import { createOffcut, reach } from './offcut.js';
+import { createOffcut, offcutSample, reach } from './offcut.js';
 import { ClothMesh, fillRegion, inPoly, relief, makeScissors, SCISSORS, chalkMaterial, inkFor, haloFor, lum, ribbon, tex, spot, plate, roundRect, propsReady, makeTape, makeChalk, makePincushion, makeSpool, PIN, pinShaft, pinHead } from './handkit.js';
 import { clamp, lerp, smooth, damp, ease, log, mulberry32, TAU } from '../util.js';
 
@@ -22,7 +22,7 @@ const LOOK = {
   chalk: { w: .0023, side: .0062 },              // полуширина черты и поле, где она может раздуться
   blade: { max: .52, min: .06, idle: .34, hop: .0125 }, // раствор ножниц, рад; hop — на раскрытии прыгают вперёд, на смыкании стоят, м
   pop: .058,               // м: готовая деталь приподнимается, обрезок уходит под ней
-  intro: .55, slide: .60, fly: .56, gap: .20,    // край полотна, волна и его уход — EDGE в offcut.js
+  intro: .55, slide: .70, fly: .56, gap: .20,    // край полотна, волна и его уход — EDGE в offcut.js
   nest: { max: 9, scale: .52, h: .90, cy: .10, step: .034, time: 1.5, in: .30, cut: [.24, .80], go: .84, fly: .32, off: .92 }, // монтаж: остальные детали одним листом
   auto: 5.0,                                     // с: бот укладывается в это время вместе с переходами
 };
@@ -89,7 +89,7 @@ export function createCut(ctx) {
   function snip(st) { const q = st.v / FEEL.cut.vmax; ctx.audio?.play('snip', { gain: lerp(.55, 1, q), rate: lerp(.92, 1.08, q) * (S.snips & 1 ? 1.03 : .97) }); if (!S.bot) ctx.haptic?.('snip'); ctx.stage.rig.nudge(.10); S.P.kick(st, S.t); own.lint(st, S.P.color, rnd); }
   /** Контур замкнулся: щелчок, вспышка кромки, обрезок соскальзывает, деталь — в стопку, следом новый лист. */
   function closed() {
-    const P = S.P, st = S.st, k = S.k, t1 = LOOK.slide * .72 + .10, more = k + 1 < S.panels.length; S.sum += st.acc * st.L; S.len += st.L; S.phase = 'out'; inp.down = false; ctx.audio?.play('snip', { rate: .8 }); ctx.audio?.play(st.acc > .9 ? 'perfect' : 'pop', { n: k * 2 }); ctx.haptic?.('big'); ctx.stage.rig.nudge(.35);
+    const P = S.P, st = S.st, k = S.k, t1 = LOOK.slide + .16, more = k + 1 < S.panels.length; S.sum += st.acc * st.L; S.len += st.L; S.phase = 'out'; inp.down = false; ctx.audio?.play('snip', { rate: .8 }); ctx.audio?.play(st.acc > .9 ? 'perfect' : 'pop', { n: k * 2 }); ctx.haptic?.('big'); ctx.stage.rig.nudge(.35);
     log('event', 'cut.piece', P.id + ' acc=' + st.acc.toFixed(2)); own.leave(); P.free(S.t, st.acc);
     later(.10, () => { ctx.audio?.play('fall'); P.slide(S.t); }); later(t1, () => { ctx.audio?.play('whoosh', { gain: .8 }); P.fly(S.t, S.pile); });
     later(t1 + LOOK.fly, () => { land(P.fabric, P.k, 0); P.dispose(); if (S.old === P) S.old = null; if (S.P === P) S.P = null; });
@@ -135,7 +135,7 @@ function buildPanel(p, id, M, seed, un) {
   }, B = { h: 0, x: 0, y: 0 }, close = (x, y) => { const dx = x - (un.ax + un.bx) / 2, dy = y - (un.ay + un.by) / 2; return dx * dx + dy * dy < .0128; };
   const uvAt = (q, x, y, cm, only) => { cm.U.array[q * 2] = x / k; cm.U.array[q * 2 + 1] = -y / k; if (only) return; cm.V.array[q * 2] = clamp((x / k + (x1 - x0) / 2) / (x1 - x0)); cm.V.array[q * 2 + 1] = clamp(((L.lay.cy - y) / k + (y1 - y0) / 2) / (y1 - y0)); };
   const flat = (cm, H, Sl, q, x, y, d) => { const P = cm.P.array, m = cm.N.array, s = slope(x, y), h = h0(x, y); H[q] = h; Sl[q * 2] = s[0]; Sl[q * 2 + 1] = s[1]; P[q * 3] = x; P[q * 3 + 1] = L.cloth.y + h; P[q * 3 + 2] = -y; const l = 1 / Math.hypot(s[0], 1, s[1]); m[q * 3] = -s[0] * l; m[q * 3 + 1] = l; m[q * 3 + 2] = s[1] * l; uvAt(q, x, y, cm); cm.A.array[q * 4 + 1] = d; };
-  const off = createOffcut({ C, mat, seed, X, yb, yt, y0: L.cloth.y, h0, uvAt, lifted, near: close }), waste = off.cm, { W, tj, sv } = off;
+  const off = createOffcut({ C, mat, fab, seed, X, yb, yt, y0: L.cloth.y, box: { x: 0, y: L.lay.cy, rx: (x1 - x0) * k / 2, ry: (y1 - y0) * k / 2 }, h0, uvAt, lifted, near: close }), waste = off.cm, { W, tj, sv } = off;
 
   // ── деталь: кромка точными рядами + середина ──
   const K = L.band.length, bw = K + 1, m = n - 1, D = reach(C, -1, L.band[K - 1] * 1.25), bv = (i, j) => (i % m) * bw + j; for (let i = 0; i < n; i++) D[i] = Math.min(1, D[i] * .8 / L.band[K - 1]);
@@ -145,25 +145,25 @@ function buildPanel(p, id, M, seed, un) {
   const piece = new ClothMesh(pn, pi, mat), pB = new Float32Array(pn), pS = new Float32Array(pn * 2), px = new Float32Array(pn), py = new Float32Array(pn);
   for (let i = 0; i < m; i++) for (let j = 0; j <= K; j++) { const d = j ? L.band[j - 1] * D[i] : 0, q = bv(i, j); px[q] = C.x[i] - C.nx[i] * d; py[q] = C.y[i] - C.ny[i] * d; flat(piece, pB, pS, q, px[q], py[q], .05); if (!j) piece.P.array[q * 3 + 1] = .0004; }
   for (let q = m; q < I.n; q++) { const o = m * bw + q - m; px[o] = I.x[q]; py[o] = I.y[q]; flat(piece, pB, pS, o, I.x[q], I.y[q], .05); }
-  group.add(waste.mesh, piece.mesh); const under = softFrame(-X, yb, X, yt); group.add(under);
+  group.add(waste.mesh, piece.mesh, off.shade); const under = softFrame(-X, yb, X, yt); group.add(under);
 
   // ── мел: две половины черты, каждая живёт на своей стороне разреза ──
-  const ink = inkFor(fab), IR = 5, OR = 5, chalkIn = ribbon(n, IR, C.a, chalkMaterial(ink, LOOK.chalk.w, 1, 0, .5, haloFor(fab))), chalkOut = ribbon(n, OR, C.a, chalkIn.material), rim = ribbon(n, 2, C.a, rimMaterial()); rim.visible = false; rim.material.uniforms.uLen.value = C.L; piece.mesh.add(chalkIn, rim); group.add(chalkOut); const CU = chalkIn.material.uniforms;
+  const ink = inkFor(fab), IR = 5, OR = 5, chalkIn = ribbon(n, IR, C.a, chalkMaterial(ink, LOOK.chalk.w, 1, 0, .5, haloFor(fab))), chalkOut = ribbon(n, OR, C.a, chalkMaterial(ink, LOOK.chalk.w, 1, 0, .10, haloFor(fab), .035)), rim = ribbon(n, 2, C.a, rimMaterial()); rim.visible = false; rim.material.uniforms.uLen.value = C.L; piece.mesh.add(chalkIn, rim); group.add(chalkOut); const CU = chalkIn.material.uniforms; for (const k of ['uDraw', 'uHead', 'uTime', 'uIdle']) chalkOut.material.uniforms[k] = CU[k];
   const marks = markMesh((p.marks || []).map((l) => l.map(map)), (x, y) => L.cloth.y + h0(x, y) + .0006, chalkIn.material); if (marks) piece.mesh.add(marks);
-  const e = off.e, lift = new Float32Array(n), noise = mulberry32(seed + 90), ply = new Float32Array(n); { let b = 0; for (let i = 0; i < n; i++) { b = b * .95 + (noise() - .5) * .14; ply[i] = lerp(.0012, .0034, clamp(.5 + b * 1.6)); } for (let i = 0; i < 30; i++) { ply[i] = lerp(ply[n - 30 + i], ply[i], i / 30); } }
+  const e = off.e, ep = new Float32Array(n), lift = new Float32Array(n), noise = mulberry32(seed + 90), ply = new Float32Array(n); { let b = 0; for (let i = 0; i < n; i++) { b = b * .95 + (noise() - .5) * .14; ply[i] = lerp(.0012, .0034, clamp(.5 + b * 1.6)); } for (let i = 0; i < 30; i++) { ply[i] = lerp(ply[n - 30 + i], ply[i], i / 30); } }
   // зубчики: вершины и впадины стоят ровно в точках контура, между ними — прямые; на углах мельче, чтобы кромка не налезала на себя
   const saw = new Float32Array(n); { const m2 = Math.round(C.L / L.tooth.step / 2) * 2, at = []; for (let q = 0, i = 0; q <= m2; q++) { const a = q / m2 * C.L; while (i < n - 1 && C.a[i + 1] - a < a - C.a[i]) i++; if (!at.length || at.at(-1).i < i) at.push({ i, v: (q & 1 ? -1 : 1) * lerp(.65, 1.15, noise()) * (1 - .8 * smooth(14, 40, Math.abs(C.k[i]))) }); } for (let q = 1; q < at.length; q++) { const a = at[q - 1], b = at[q]; for (let i = a.i; i <= b.i; i++) saw[i] = lerp(a.v, b.v, (i - a.i) / (b.i - a.i)); } saw[n - 1] = saw[0]; }
   let done = 0, dirty = true, mode = 'lie', tm = 0, rimT = -9, freeT = 0, dead = false;
 
   function edge(i) { // деталь: кромка ложится по настоящему резу, чуть приподнята и скруглена
     const P = piece.P.array, N = piece.N.array, c = i % m, nx = C.nx[c], ny = C.ny[c], cut = c < done ? 1 : 0, Lf = lift[c], w0 = L.band[K - 1] * D[c];
-    for (let j = 1; j <= K; j++) { const q = bv(c, j), d0 = L.band[j - 1] * D[c], f = 1 - d0 / w0, d = e[c] * f * f - d0, x = C.x[c] + nx * d, y = C.y[c] + ny * d; lifted(x, y, B); const up = Lf * f * f, g = 2 * Lf * f / w0; P[q * 3] = x; P[q * 3 + 1] = L.cloth.y + pB[q] + B.h + up; P[q * 3 + 2] = -y; let gx = pS[q * 2] + B.x + nx * g, gy = pS[q * 2 + 1] + B.y + ny * g; if (j === 1 && cut) { gx -= nx * 1.25; gy -= ny * 1.25; } const l = 1 / Math.hypot(gx, 1, gy); N[q * 3] = -gx * l; N[q * 3 + 1] = l; N[q * 3 + 2] = gy * l;}
+    for (let j = 1; j <= K; j++) { const q = bv(c, j), d0 = L.band[j - 1] * D[c], f = 1 - d0 / w0, d = ep[c] * f * f - d0, x = C.x[c] + nx * d, y = C.y[c] + ny * d; lifted(x, y, B); const up = Lf * f * f, g = 2 * Lf * f / w0; P[q * 3] = x; P[q * 3 + 1] = L.cloth.y + pB[q] + B.h + up; P[q * 3 + 2] = -y; let gx = pS[q * 2] + B.x + nx * g, gy = pS[q * 2 + 1] + B.y + ny * g; if (j === 1 && cut) { gx -= nx * 1.25; gy -= ny * 1.25; } const l = 1 / Math.hypot(gx, 1, gy); N[q * 3] = -gx * l; N[q * 3 + 1] = l; N[q * 3 + 2] = gy * l;}
     const a = bv(c, 0), b = bv(c, 1); P[a * 3] = P[b * 3]; P[a * 3 + 1] = cut ? Math.max(.0003, P[b * 3 + 1] - L.cloth.thick) : .0004; P[a * 3 + 2] = P[b * 3 + 2]; N[a * 3] = nx; N[a * 3 + 1] = 0; N[a * 3 + 2] = -ny;
   }
-  function uvs(i) { const a = i % m, w0 = L.band[K - 1] * D[a]; for (let j = 0; j <= K; j++) { const d0 = j ? L.band[j - 1] * D[a] : 0, f = 1 - d0 / w0, d = e[a] * f * f - d0, q = bv(a, j) * 2; piece.U.array[q] = (C.x[a] + C.nx[a] * d) / k; piece.U.array[q + 1] = -(C.y[a] + C.ny[a] * d) / k; } }
+  function uvs(i) { const a = i % m, w0 = L.band[K - 1] * D[a]; for (let j = 0; j <= K; j++) { const d0 = j ? L.band[j - 1] * D[a] : 0, f = 1 - d0 / w0, d = ep[a] * f * f - d0, q = bv(a, j) * 2; piece.U.array[q] = (C.x[a] + C.nx[a] * d) / k; piece.U.array[q + 1] = -(C.y[a] + C.ny[a] * d) / k; } }
   function chalk(i) { // мел лежит прямо на вершинах ткани, шейдер красит по расстоянию от линии
     const a = i % m, P = piece.P.array, N = piece.N.array, Q = waste.P.array, R = waste.N.array, I = chalkIn.geometry.attributes, O = chalkOut.geometry.attributes, w0 = L.band[K - 1] * D[a], up = .0005;
-    for (let j = 0; j < IR; j++) { const q = bv(a, j + 1) * 3, o = (i * IR + j) * 3, d0 = L.band[j] * D[a], f = 1 - d0 / w0; I.position.array[o] = P[q] + N[q] * up; I.position.array[o + 1] = P[q + 1] + N[q + 1] * up; I.position.array[o + 2] = P[q + 2] + N[q + 2] * up; I.aV.array[i * IR + j] = e[i] * f * f - d0; }
+    for (let j = 0; j < IR; j++) { const q = bv(a, j + 1) * 3, o = (i * IR + j) * 3, d0 = L.band[j] * D[a], f = 1 - d0 / w0; I.position.array[o] = P[q] + N[q] * up; I.position.array[o + 1] = P[q + 1] + N[q + 1] * up; I.position.array[o + 2] = P[q + 2] + N[q + 2] * up; I.aV.array[i * IR + j] = ep[a] * f * f - d0; }
     for (let j = 0; j < OR; j++) { const q = sv(i, j + 1) * 3, o = (i * OR + j) * 3; O.position.array[o] = Q[q] + R[q] * up; O.position.array[o + 1] = Q[q + 1] + R[q + 1] * up; O.position.array[o + 2] = Q[q + 2] + R[q + 2] * up; O.aV.array[i * OR + j] = lerp(e[i], W[i], tj[j]); }
   }
   for (let i = 0; i < n; i++) chalk(i);
@@ -175,7 +175,7 @@ function buildPanel(p, id, M, seed, un) {
       CU.uDraw.value = self.draw * (C.L + .02); CU.uHead.value = st.done ? C.L + 1 : st.a; CU.uTime.value = t; CU.uIdle.value = damp(CU.uIdle.value, st.v > .02 || st.done ? 0 : 1, 6, h); if (rimT > 0) { const u = (t - rimT) / .62; rim.visible = u < 1.25; rim.material.uniforms.uT.value = u; }
       if (mode === 'lie' || mode === 'free') {
         const was = done; done = st.cutTo; void heat;
-        for (let i = was; i < done; i++) { const o = st.edge[i], rough = smooth(.0020, .0060, Math.abs(o)); off.trim(i, o + rough * saw[i] * L.tooth.amp); lift[i] = 0; uvs(i); piece.U.needsUpdate = true; } if (done === n && was < n) { off.trim(n - 1, e[0]); uvs(0); }
+        for (let i = was; i < done; i++) { const o = st.edge[i], rough = smooth(.0020, .0060, Math.abs(o)); off.trim(i, o + rough * saw[i] * L.tooth.amp); ep[i] = Math.max(e[i], -.7 * L.band[K - 1] * D[i % m]); lift[i] = 0; uvs(i); piece.U.needsUpdate = true; } if (done === n && was < n) { off.trim(n - 1, e[0]); ep[n - 1] = ep[0]; uvs(0); }
         const moved = off.update(st.a, h, t, done); let busy = false; for (let i = 0; i < n; i++) {
           const to = i < done ? ply[i] * smooth(.004, .06, st.a - C.a[i]) : 0, hot = close(C.x[i], C.y[i]) || Math.abs(to - lift[i]) > .0001; if (hot) { busy = true; lift[i] = damp(lift[i], to, 12, h); if (i < m) edge(i); } if (hot || off.ch[i]) chalk(i);
         }
@@ -187,18 +187,18 @@ function buildPanel(p, id, M, seed, un) {
     /** Смыкание: по кромке полотна от лезвий бежит волна. */
     kick(st, t) { off.kick(st.a, t, lerp(.75, 1.15, noise())); },
     enter(t) { mode = 'enter'; tm = t; self.draw = 0; group.position.z = -1.35; },
-    free(t, acc) { mode = 'free'; freeT = rimT = t; done = n; rim.material.uniforms.uK.value = lerp(1.2, 3.4, smooth(.6, .95, acc)); rim.material.uniforms.uCol.value.set(acc > .9 ? '#ffcf74' : '#fff0d8'); const A = rim.geometry.attributes, P = piece.P.array; for (let i = 0; i < n; i++) { const a = i % m, q = bv(a, 1) * 3, z = i * 2; A.position.setXYZ(z, P[q] - C.nx[a] * .0055, P[q + 1] + .0014, P[q + 2] + C.ny[a] * .0055); A.position.setXYZ(z + 1, P[q] + C.nx[a] * .013, P[q + 1] - .0004, P[q + 2] - C.ny[a] * .013); A.aV.setX(z, 0); A.aV.setX(z + 1, 1); } A.position.needsUpdate = A.aV.needsUpdate = true; },
-    slide(t) { under.visible = false; mode = 'slide'; off.slide(t); },
+    free(t, acc) { mode = 'free'; freeT = rimT = t; done = n; off.free(t); rim.material.uniforms.uK.value = lerp(1.2, 3.4, smooth(.6, .95, acc)); rim.material.uniforms.uCol.value.set(acc > .9 ? '#ffcf74' : '#fff0d8'); const A = rim.geometry.attributes, P = piece.P.array; for (let i = 0; i < n; i++) { const a = i % m, q = bv(a, 1) * 3, z = i * 2; A.position.setXYZ(z, P[q] - C.nx[a] * .0055, P[q + 1] + .0014, P[q + 2] + C.ny[a] * .0055); A.position.setXYZ(z + 1, P[q] + C.nx[a] * .013, P[q + 1] - .0004, P[q + 2] - C.ny[a] * .013); A.aV.setX(z, 0); A.aV.setX(z + 1, 1); } A.position.needsUpdate = A.aV.needsUpdate = true; },
+    slide(t) { under.visible = chalkOut.visible = false; mode = 'slide'; off.slide(t); },
     fly(t, slot) { under.visible = false; self.flyT = t; self.slot = slot; self.snap = piece.P.array.slice(); if (marks) marks.visible = false; mode = 'fly'; },
     /** Отправить изменённые вершины на видеокарту — один раз за кадр. */
-    sync() { if (!dirty) return; dirty = false; waste.touch(); piece.touch(); waste.A.needsUpdate = true; for (const r of [chalkIn, chalkOut]) { r.geometry.attributes.position.needsUpdate = true; r.geometry.attributes.aV.needsUpdate = true; } },
+    sync() { if (!dirty) return; dirty = false; waste.touch(); piece.touch(); for (const r of [chalkIn, chalkOut]) { r.geometry.attributes.position.needsUpdate = true; r.geometry.attributes.aV.needsUpdate = true; } },
     dispose() { if (dead) return; dead = true; group.removeFromParent(); off.dispose(); piece.dispose(); mat.dispose(); mat.userData.depth?.dispose?.(); for (const r of [chalkIn, chalkOut, rim]) { r.geometry.dispose(); r.material.dispose(); } marks?.geometry.dispose(); under.geometry.dispose(); under.material.dispose(); },
   };
   /** Вершины вне полос рядом с лезвиями: приподнять и наклонить. */
   function zone(cm, from, to, xs, ys, B0, Sl) { const P = cm.P.array, N = cm.N.array; for (let q = from; q < to; q++) { if (!close(xs[q], ys[q])) continue; lifted(xs[q], ys[q], B); const gx = Sl[q * 2] + B.x, gy = Sl[q * 2 + 1] + B.y, l = 1 / Math.sqrt(gx * gx + 1 + gy * gy); P[q * 3 + 1] = L.cloth.y + B0[q] + B.h; N[q * 3] = -gx * l; N[q * 3 + 1] = l; N[q * 3 + 2] = gy * l; } }
   /** Полотно соскальзывает волной (offcut.js); деталь поднимается, выгибается и летит в стопку. */
   function motion(h, t) {
-    if (off.motion(t, L.slide)) { dirty = true; if (off.gone) chalkOut.visible = false; else for (let i = 0; i < n; i++) chalk(i); }
+    if (off.motion(t, L.slide)) dirty = true;
     if (mode === 'fly') {
       const u = clamp((t - self.flyT) / L.fly), s = ease.inOut3(u), g = piece.mesh, T = PILE.at(self.slot), kq = lerp(1, PILE.scale / Math.max(y1 - y0, x1 - x0) / k, smooth(.15, 1, s)), arc = Math.sin(Math.PI * smooth(0, 1, u)); const cy = -L.lay.cy;
       g.scale.setScalar(kq); g.rotation.y = -.9 * s; g.rotation.x = -.5 * arc; v3.set(0, 0, cy).multiplyScalar(kq).applyEuler(g.rotation); g.position.set(lerp(0, T[0], s) - v3.x, lerp(L.pop, T[1], s) + arc * .22 - v3.y, lerp(cy, T[2], s) - v3.z); g.updateMatrix();
@@ -310,7 +310,7 @@ function makeActors(M) {
     stack(fabric, k, i) { if (!mats.has(fabric)) mats.set(fabric, M.fabric(fabric)); const m = new THREE.Mesh(folded(k), mats.get(fabric)), [x, y, z] = PILE.at(i); m.castShadow = m.receiveShadow = true; m.position.set(x + .003 * Math.sin(i * 5), y, z + .003 * Math.cos(i * 3)); m.rotation.y = .05 * Math.sin(i * 7 + 1); group.add(m); layers.push({ mesh: m, u: 0 }); },
     clear() { for (const l of layers) { l.mesh.geometry.dispose(); l.mesh.removeFromParent(); } layers.length = 0; for (const m of mats.values()) { m.dispose(); m.userData.depth?.dispose?.(); } mats.clear(); hideLint(); rig.visible = false; ring.visible = false; mode = 'hide'; under.k = 0; group.removeFromParent(); },
     /** Образцы для прогрева программ. */
-    sample() { const g = new THREE.Group(), a = Float32Array.from([0, .1, .2]); g.add(ribbon(3, 2, a, chalkMaterial('#ffffff', LOOK.chalk.w)), ribbon(3, 2, a, rimMaterial()), group.clone()); g.traverse((o) => { o.visible = true; }); return g; },
+    sample() { const g = new THREE.Group(), a = Float32Array.from([0, .1, .2]); g.add(ribbon(3, 2, a, chalkMaterial('#ffffff', LOOK.chalk.w)), ribbon(3, 2, a, rimMaterial()), ...offcutSample(), group.clone()); g.traverse((o) => { o.visible = true; }); return g; },
   };
   function folded(k) { const g = plate(roundRect(PILE.w, PILE.d, .010), PILE.h, .0022, 3, 8), n = g.attributes.position.count, p = g.attributes.position.array, u = new Float32Array(n * 2), t = new Float32Array(n * 4), a = new Float32Array(n * 4), w = new Float32Array(n * 2).fill(.5); for (let i = 0; i < n; i++) { u[i * 2] = p[i * 3] / k; u[i * 2 + 1] = p[i * 3 + 2] / k; t[i * 4 + 2] = 1; t[i * 4 + 3] = 1; a[i * 4 + 1] = .05; a[i * 4 + 2] = 1; } g.setAttribute('uv', new THREE.BufferAttribute(u, 2)); g.setAttribute('uv1', new THREE.BufferAttribute(w, 2)); g.setAttribute('tangent', new THREE.BufferAttribute(t, 4)); g.setAttribute('aux', new THREE.BufferAttribute(a, 4)); return g; }
 }

@@ -2,20 +2,22 @@
 // Форма меняет длины и цели, а не топологию: 144 столбца × 32 строки у юбки, 96 × 24 у распашной.
 import { TAU, clamp, lerp, smooth, damp } from './util.js';
 import { FAMILIES } from './data.js';
-import { Cloth, Support, CLOTH, LEG_LEVELS } from './cloth.js';
+import { Cloth, Support, CLOTH, LEG_LEVELS, LEG_N, HIP_D, RY } from './cloth.js';
 import { PLEATS, skirtGeo, skirtTarget, pleatNoise, skirtRow, bodyUnder } from './garment-form.js';
 
+const ENV = { u: 48, y: 40 };             // огибающая гребней: углов, высот
 export const SKIRT = {
   nu: 144, nv: 32, overU: 96, overV: 24,
-  shrink: .985,                            // нить короче цели на полтора процента: столько ткань вытягивается под своим весом, и подол встаёт ровно в цель
+  shrink: [.980, .085],                    // нить короче цели: [основа, прибавка за податливость ткани] — столько она вытягивается под своим весом, и подол встаёт ровно в цель
   gap: .012,                               // просвет между слоями, м
-  over: { k: .90, train: .62, open: .085, gap: .020 },
+  over: { k: .70, train: .62, open: [.020, .165, .78], corner: .86, gap: .020, picks: [.20, .5, .80], pickW: .055, pickV: .86, lift: .085, fold: .015, puff: .022, overTier: .05 },   // доля длины; раствор у талии, у низа (u) и дуга; скругление угла; отступ, м; подхваты: где, ширина, на какой высоте, насколько поднимают низ (доля длины), складки и напуск, м
   drive: 150, driveMove: .42, driveHem: .62, tight: 1200, tightLeg: 420, waist: 260, slimBend: .26,   // память формы: 1/с²; скорость (м/с), при которой она слабеет вдвое; доля у подола;
                                            // добавка там, где ткань по фигуре: на бёдрах, вдоль ног, у пояса; изгиб узкой юбки не слабее этого — без него на атласе видна рябь
   sway: { f: 1.05, z: .26, k: .55 },       // колокол подъюбника: частота качания, затухание, доля от хода таза
   gust: .13,                               // сквозняк в покое, м/с
   swirl: .85, swirlLag: 3.4,               // какую долю вращения юбка передаёт воздуху и как быстро (1/с): сразу после рывка ткань отстаёт, потом едет вместе
   lag: [.10, .75], lagK: 70, lagD: 5,      // свободное отставание подола (рад) у узкой и пышной юбки; дальше тянет пружина, 1/с² и 1/с
+  ghost: .60, retreat: .05,                // ниже паха опора ужата до этой доли: ноги держит живая таблица; насколько опора по телу отступает за кожей, м
   give: 1.02, giveMax: 1.9,                // узкая юбка на шаге: запас к обхвату ног и предел растяжения (квадрат длины)
   untwist: [.55, .90],                     // какую часть закрутки память формы прощает: у узкой и у пышной юбки
   cut: 12,                                 // клиньев в крое (швы на каждом втором — см. SEAM)
@@ -31,7 +33,7 @@ export class Skirt {
     this.over = over; this.nu = over ? SKIRT.overU : SKIRT.nu; this.nv = over ? SKIRT.overV : SKIRT.nv; const n = this.nu * this.nv;
     this.cloth = new Cloth(this.nu, this.nv, { closed: !over }); this.sup = over ? null : new Support(); this.local = new Float32Array(n * 3); this.next = new Float32Array(n * 3); this.us = new Float32Array(this.nu); this.world = new Float32Array(n * 3);
     this.pinI = new Int32Array(this.nu * 4); this.pinW = new Float32Array(this.nu * 4); this.pinP = new Float32Array(this.nu * 3); this.frame = new Float32Array(12); this.offs = new Float32Array(this.nv * 2); this.tw0 = new Float32Array(this.nv); this.soft = new Float32Array(this.nv); this.firm = new Float32Array(this.nv);
-    this.dep = new Float32Array(this.nv); this.depOk = false; this.flare = 0; this.fresh = true; this.vx = 0; this.vz = 0; this.hip = [0, 0, 0]; this.spinW = 0; this.yaw = null; this.setBody(body);
+    this.ridge = new Float32Array(n); this.far = new Float32Array(RY * HIP_D); this.per = new Float32Array(this.nv); this.dep = new Float32Array(this.nv); this.depOk = false; this.flare = 0; this.fresh = true; this.vx = 0; this.vz = 0; this.hip = [0, 0, 0]; this.spinW = 0; this.yaw = null; this.setBody(body);
   }
   setBody(body) { this.body = body; this.fresh = true; this.skin = (y, u) => body.radius(y, u, true); this.skin.leg = (y, u) => body.legHull(y, u, this.axis(y)); const o = [0, 0]; this.axis = (y) => body.axis(Math.max(y, body.L.crotch), o)[1] * smooth(.2, body.L.crotch, y); this.noise = null; }
   /** Ткань меняется — меняется и рисунок складок; число складок другое, поэтому неровность пересчитываем. */
@@ -39,11 +41,11 @@ export class Skirt {
 
   /** Новая форма: цель, длины покоя, опора. Точки едут вместе с целью сразу, скорости не трогаем — без рывка и без ожидания. */
   shape(S, slack, hug) {
-    const { nu, nv, cloth, body, next, local, us } = this, L = body.L, opt = this.over ? SKIRT.over : null, geo = this.geo = skirtGeo(S, L, this.skin, hug + (this.over ? .004 : 0), opt); this.S = S;
-    this.depOk = false; const A = skirtTarget(next, nu, nv, S, L, this.P, this.noise, this.skin, this.axis, geo, us, opt); cloth.setRest(next, slack, SKIRT.shrink); cloth.setU(us); cloth.k.squeeze = lerp(.60, CLOTH.squeeze, smooth(.05, .45, S.full)); this.slim = 1 - smooth(.05, .40, S.full); if (!this.over) this.supportTable(S, L, geo);
+    this.S = S; const { nu, nv, cloth, body, next, local, us } = this, L = body.L, opt = this.over ? (this.opt = this.opt || { ...SKIRT.over, floor: (u, y) => this.base.floor(u, y) + (this.S.tiers ? SKIRT.over.overTier : 0) }) : null, geo = this.geo = skirtGeo(S, L, this.skin, hug + (this.over ? .004 : 0), opt); this.S = S;
+    this.depOk = false; const A = skirtTarget(next, nu, nv, S, L, this.P, this.noise, this.skin, this.axis, geo, us, opt); cloth.setRest(next, slack, SKIRT.shrink[0] - SKIRT.shrink[1] * (FAMILIES[this.fam] || FAMILIES.satin).stretch); cloth.setU(us); cloth.k.squeeze = lerp(.60, CLOTH.squeeze, smooth(.05, .45, S.full)); this.slim = 1 - smooth(.05, .40, S.full); if (!this.over) this.supportTable(S, L, geo);
     if (!this.fresh && this.frame) { const m = body.frame(body.hip, this.frame), p = cloth.p, tw = cloth.twist; for (let r = 1; r < nv; r++) { const c = Math.cos(tw[r]), s = Math.sin(tw[r]); for (let k = r * nu, e = k + nu; k < e; k++) { const i = k * 3, dx0 = next[i] - local[i], dy = next[i + 1] - local[i + 1], dz0 = next[i + 2] - local[i + 2], dx = dx0 * c + dz0 * s, dz = dz0 * c - dx0 * s; p[i] += m[0] * dx + m[3] * dy + m[6] * dz; p[i + 1] = Math.max(CLOTH.floorY, p[i + 1] + m[1] * dx + m[4] * dy + m[7] * dz); p[i + 2] += m[2] * dx + m[5] * dy + m[8] * dz; } } }
     { const F = cloth.floor = cloth.floor || new Float32Array(nu * nv), on = geo.train > .01; for (let i = 0; i < nu * nv; i++) F[i] = on && next[i * 3 + 1] < .05 ? Math.max(0, next[i * 3 + 1] - .006) : 0; for (let r = 0; r < nv; r++) { const h = geo.H * r / (nv - 1); this.soft[r] = lerp(1, SKIRT.driveHem, r / (nv - 1)); this.firm[r] = lerp(SKIRT.tightLeg, SKIRT.tight, smooth(L.crotch - .06, L.crotch + .06, L.waist - h)) * (1 - smooth(.0025, .013, A[r])) * smooth(0, .1, h) + SKIRT.waist * (1 - smooth(0, .11, h)); } }
-    local.set(next); this.pins(); this.rHem = 0; for (let c = 0; c < nu; c++) { const i = ((nv - 1) * nu + c) * 3; this.rHem += Math.hypot(local[i], local[i + 2]); } this.rHem /= nu; this.rMax = Math.max(this.rHem * 1.15, cloth.girth[nv - 1] / TAU);
+    local.set(next); if (!this.over) { this.restGirth(this.sup); this.crests(); this.envelope(); } this.pins(); this.rHem = 0; for (let c = 0; c < nu; c++) { const i = ((nv - 1) * nu + c) * 3; this.rHem += Math.hypot(local[i], local[i + 2]); } this.rHem /= nu; this.rMax = Math.max(this.rHem * 1.15, cloth.girth[nv - 1] / TAU);
   }
   /** Талия едет по коже: точки покоя верхней строки и веса костей. */
   pins() { const { nu, body, local, pinI, pinW, pinP } = this, y = body.L.waist; for (let c = 0; c < nu; c++) { const i = c * 3, u = Math.atan2(local[i], local[i + 2] - this.axis(y)) / TAU; pinP[i] = local[i]; pinP[i + 1] = y; pinP[i + 2] = local[i + 2]; body.weights(y, u, pinI, pinW, c * 4); } }
@@ -54,20 +56,34 @@ export class Skirt {
     const T = this.sup, K = 32, o = { R: 0, girth: 0, hull: 0 }, rr = new Float64Array(K), { nv } = this; T.y0 = 0; T.y1 = L.waist + .02;
     for (let i = 0; i < T.n; i++) {
       const y = T.y0 + (T.y1 - T.y0) * i / (T.n - 1), h = clamp(L.waist - y, 0, geo.H * 1.2), v = clamp(h / geo.H) * (nv - 1), r0 = Math.min(nv - 2, v | 0), t = v - r0, cz = this.axis(y); let mx = 0;
-      for (let k = 0; k < K; k++) { const u = k / K; skirtRow(Math.min(h, geo.H), S, L, geo, u, this.skin, o); const under = bodyUnder(this.skin, L, y, u) + geo.hug * .6, slim = y < L.crotch ? .86 : 1; let R = Math.max(under * slim, o.R - this.depth(r0, t) * 2 - .004); rr[k] = R; mx = Math.max(mx, R); }
+      for (let k = 0; k < K; k++) { const u = k / K; skirtRow(Math.min(h, geo.H), S, L, geo, u, this.skin, o); const under = bodyUnder(this.skin, L, y, u) + geo.hug * .6, slim = lerp(SKIRT.ghost, 1, smooth(L.crotch - .10, L.crotch, y)); let R = Math.max(under * slim, o.R - this.depth(r0, t) * 2 - .004); rr[k] = R; mx = Math.max(mx, R); }
       const a = [0, 0, 0, 0, 0, 0]; for (let q = 0; q < 6; q++) { let s = 0; for (let k = 0; k < K; k++) s += rr[k] * Math.cos(q * k / K * TAU); a[q] = s / K * (q ? 2 : 1); }
-      let lack = 0; for (let k = 0; k < K; k++) { let f = 0; for (let q = 0; q < 6; q++) f += a[q] * Math.cos(q * k / K * TAU); lack = Math.max(lack, bodyUnder(this.skin, L, y, k / K) * (y < L.crotch ? .8 : 1) - .001 - f); } a[0] += Math.max(0, lack);   // ряд нигде не должен зайти под кожу
-      for (let q = 0; q < 6; q++) T.f[i * 6 + q] = a[q]; T.cz[i] = cz; T.rm[i] = mx + .012; T.k[i] = lerp(1, .5, smooth(.02, .16, h) * smooth(.15, .6, S.full));
+      let lack = 0; for (let k = 0; k < K; k++) { let f = 0; for (let q = 0; q < 6; q++) f += a[q] * Math.cos(q * k / K * TAU); lack = Math.max(lack, bodyUnder(this.skin, L, y, k / K) * (lerp(SKIRT.ghost, 1, smooth(L.crotch - .10, L.crotch, y)) - .02) - f); } a[0] += Math.max(0, lack);   // ряд нигде не должен зайти под кожу
+      for (let q = 0; q < 6; q++) T.f[i * 6 + q] = a[q]; for (let k = 0; k < HIP_D; k++) { const w = k / HIP_D * 4, q = w | 0, e = w - q, u = Math.atan2([e, 1 - e, -e, e - 1][q], [1 - e, -e, e - 1, e][q]) / TAU; let f = 0; for (let j = 0; j < 6; j++) f += a[j] * Math.cos(j * u * TAU); T.lo[i * HIP_D + k] = -SKIRT.retreat * (1 - smooth(.004, .03, f - this.skin(Math.max(y, L.crotch), u))); }   // опора, лежащая по телу, отступает вместе с ним; подъюбник стоит на месте
+      T.cz[i] = cz; T.rm[i] = mx + .012; T.k[i] = lerp(1, .5, smooth(.02, .16, h) * smooth(.15, .6, S.full));
     }
     for (let i = 0; i < T.n - 1; i++) T.sl[i] = clamp((T.f[i * 6] - T.f[i * 6 + 6]) / ((T.y1 - T.y0) / (T.n - 1)), -.5, 3); T.sl[T.n - 1] = 0;
   }
+  /** Гребни: насколько соседние складки выступают над каждым узлом, м. Верхний слой лежит на гребнях, а не затекает во впадины. */
+  crests() {
+    const { nu, nv, local, ridge } = this, W = Math.ceil(nu / this.noise.n * .62), R = this.rad || (this.rad = new Float32Array(nu)), T = this.rad2 || (this.rad2 = new Float32Array(nu));
+    for (let r = 0; r < nv; r++) { const o = r * nu, z0 = this.axis(local[o * 3 + 1]); for (let c = 0; c < nu; c++) { const i = (o + c) * 3; R[c] = Math.hypot(local[i], local[i + 2] - z0); } for (let c = 0; c < nu; c++) { let m = 0; for (let k = -W; k <= W; k++) { const q = R[(c + k + nu) % nu]; if (q > m) m = q; } T[c] = m; } for (let c = 0; c < nu; c++) ridge[o + c] = (T[(c + nu - 2) % nu] + T[(c + nu - 1) % nu] + T[c] + T[(c + 1) % nu] + T[(c + 2) % nu]) / 5 - R[c]; }
+  }
+  /** Огибающая гребней по углу u и высоте y — форма, на которую ложится распашная. */
+  envelope() {
+    const { nu, nv, us, local, ridge } = this, K = ENV.u, H = ENV.y, T = this.env || (this.env = new Float32Array(K * H)), top = this.top = this.body.L.waist, B = this.env2 || (this.env2 = new Float32Array(K)); let c = 0;
+    for (let k = 0; k < K; k++) { const u = k / K; while (c < nu - 1 && us[c + 1] <= u) c++; let r = 0; const R = (q) => { const i = (q * nu + c) * 3; return Math.hypot(local[i], local[i + 2] - this.axis(local[i + 1])) + ridge[q * nu + c]; }; let a = R(0), b = R(1); for (let j = 0; j < H; j++) { const y = top * (1 - j / (H - 1)); while (r < nv - 2 && local[((r + 1) * nu + c) * 3 + 1] > y) { r++; a = b; b = R(r + 1); } const y0 = local[(r * nu + c) * 3 + 1], y1 = local[((r + 1) * nu + c) * 3 + 1]; T[j * K + k] = lerp(a, b, clamp((y0 - y) / Math.max(1e-4, y0 - y1))); } }
+    for (let j = 0; j < H; j++) for (let s = 0; s < 3; s++) { const o = j * K; for (let k = 0; k < K; k++) B[k] = (T[o + (k + K - 1) % K] + 2 * T[o + k] + T[o + (k + 1) % K]) / 4; for (let k = 0; k < K; k++) T[o + k] = B[k]; }
+  }
+  floor(u, y) { const K = ENV.u, H = ENV.y, T = this.env, g = (u - Math.floor(u)) * K, k = g | 0, s = g - k, f = clamp(1 - y / this.top) * (H - 1), j = Math.min(H - 2, f | 0), t = f - j, a = j * K + k % K, b = j * K + (k + 1) % K; return lerp(lerp(T[a], T[b], s), lerp(T[a + K], T[b + K], s), t); }
+  crest(fu, fv) { const { nu, nv, ridge } = this, c = Math.floor(fu), h = fu - c, r = Math.min(nv - 2, Math.max(0, fv | 0)), t = clamp(fv - r), a = r * nu + (c + nu) % nu, b = r * nu + (c + 1 + nu) % nu; return lerp(lerp(ridge[a], ridge[b], h), lerp(ridge[a + nu], ridge[b + nu], h), t); }
   depth(r, t) { const { nu, nv, next } = this; if (!this.depOk) { this.depOk = true; for (let q = 0; q < nv; q++) { let a = 9, b = 0; for (let c = 0; c < nu; c++) { const i = (q * nu + c) * 3, R = Math.hypot(next[i], next[i + 2]); if (Math.abs(this.us[c] - .25) < .16) { a = Math.min(a, R); b = Math.max(b, R); } } this.dep[q] = Math.max(0, b - a) * .42; } } return lerp(this.dep[r], this.dep[Math.min(nv - 1, r + 1)], t); }
 
   /** Кадр: положение тела, отставание строк, цели памяти формы, такты физики. */
   step(dt, now) {
     const { cloth, body, sup, nu, nv, local } = this, m = body.frame(body.hip, this.frame), K = cloth.k, W = this.want; const mix = 1 - Math.exp(-5 * dt); for (const k in W) K[k] += (W[k] - K[k]) * mix; K.bendU = Math.max(K.bendU, SKIRT.slimBend * this.slim);
     const S = this.support = sup || this.support; if (this.fresh) { S.m0.set(m); S.m1.set(m); }
-    if (!this.over) { S.m0.set(S.m1); S.m1.set(m); const top = body.L.crotch + .10; S.legTop = top; if (this.fresh) { body.legTable(S.legs1, top, m); } S.legs0.set(S.legs1); body.legTable(S.legs1, top, m); S.legsOn = this.needLegs(S); S.hb0.set(S.hb1); const hb = body.hipShift(S, S.hb1, m); S.hbMax = Math.max(hb, this.hbWas || 0); this.hbWas = hb; if (this.fresh) S.hb0.set(S.hb1); this.yields(S, dt); }
+    if (!this.over) { S.m0.set(S.m1); S.m1.set(m); const top = body.L.crotch - .02; S.legTop = top; if (this.fresh) { body.legTable(S.legs1, top, m); } S.legs0.set(S.legs1); body.legTable(S.legs1, top, m); S.legsOn = this.needLegs(S); S.hb0.set(S.hb1); const hb = body.hipSkin(S, S.hb1, this.far, m); S.hbMax = Math.max(hb, this.hbWas || 0); this.hbWas = hb; if (this.fresh) S.hb0.set(S.hb1); this.yields(S, dt); }
     // прыжок тела (новая сцена, долгая пауза): ткань переносится вместе с ним, а не летит вдогонку
     const jump = Math.hypot(S.m1[9] - S.m0[9], S.m1[10] - S.m0[10], S.m1[11] - S.m0[11]), turn = 1 - (S.m0[0] * S.m1[0] + S.m0[1] * S.m1[1] + S.m0[2] * S.m1[2]);
     if (!this.fresh && !this.over && (jump > .35 || turn > .6)) { this.jumped = S.m0.slice(); }
@@ -82,10 +98,15 @@ export class Skirt {
   settle() { this.jumped = null; }
 
   /** Ноги нужны физике, только если могут достать до ткани: под бальным колоколом их не считаем. */
-  needLegs(S) { const L = S.legs1, n = LEG_LEVELS, iy = (S.n - 1) / (S.y1 - S.y0); for (let l = 0; l < n; l += 3) { const i = l * 8, g = clamp(l / (n - 1) * S.legTop * iy, 0, S.n - 1) | 0, R = S.f[g * 6] - .02, x = (L[i] + L[i + 3]) / 2, z = (L[i + 1] + L[i + 4]) / 2, half = Math.hypot(L[i] - L[i + 3], L[i + 1] - L[i + 4]) / 2 + Math.max(L[i + 2], L[i + 5]) / L[i + 6]; if (Math.hypot(x, z) + half > R) return true; } return false; }
+  needLegs(S) { const L = S.legs1, n = LEG_LEVELS, iy = (S.n - 1) / (S.y1 - S.y0); for (let l = 0; l < n; l += 3) { const i = l * LEG_N, g = clamp(l / (n - 1) * S.legTop * iy, 0, S.n - 1) | 0, R = S.f[g * 6] - .02; for (let o = i; o < i + LEG_N; o += 6) if (Math.hypot(L[o], L[o + 1]) + L[o + 2] / Math.max(.3, L[o + 3] + L[o + 5] - 1) > R) return true; } return false; }
 
   /** Узкая юбка на широком шаге: ткань поддаётся ровно настолько, чтобы обойти ноги, и делит растяжение на всю строку. Иначе оно собирается дырой у колена. */
-  yields(S, dt) { const { cloth, body, local, nu, nv } = this, G = cloth.give, k = 1 - Math.exp(-9 * dt), gap = TAU * (CLOTH.skin + .003); for (let r = 1; r < nv; r++) { const y = local[r * nu * 3 + 1]; let w = 1; if (S.legsOn && y < S.legTop) { const P = body.legGirth(S.legs1, S.legTop, y), more = Math.max(0, P - body.legGirth(body.legRest, S.legTop, y)), g = cloth.girth[r], q = Math.min((P + gap) * SKIRT.give, g + more * SKIRT.give) / g; w = clamp(q * q, 1, SKIRT.giveMax); } G[r] = w > G[r] ? w : G[r] + (w - G[r]) * k; } }
+  yields(S, dt) {
+    const { cloth, body, local, nu, nv, per } = this, G = cloth.give, k = 1 - Math.exp(-9 * dt), gap = TAU * (CLOTH.skin + .003);
+    for (let r = 1; r < nv; r++) { const y = local[r * nu * 3 + 1]; let w = 1; if (y < S.legTop ? S.legsOn : S.hbMax > 0) { const P = Math.max(body.hipGirth(S, this.far, y), y < S.legTop ? body.legGirth(S.legs1, S.legTop, y) : 0), g = cloth.girth[r], q = Math.min((P + gap) * SKIRT.give, g + Math.max(0, P - per[r]) * SKIRT.give) / g; w = clamp(q * q, 1, SKIRT.giveMax); } G[r] = w > G[r] ? w : G[r] + (w - G[r]) * k; }
+  }
+  /** Те же обхваты в покое: растягиваем только на прибавку. */
+  restGirth(S) { const { body, local, nu, nv, per, far } = this; body.hipSkin(S, S.hb, far, null); for (let r = 0; r < nv; r++) { const y = local[r * nu * 3 + 1]; per[r] = Math.max(body.hipGirth(S, far, y), y < body.L.crotch - .02 ? body.legGirth(body.legRest, body.legRestTop, y) : 0); } }
 
   /** Качание колокола: подъюбник — маятник под тазом, подол отстаёт от шага и доезжает. */
   swing(m, dt) {

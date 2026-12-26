@@ -16,6 +16,7 @@ const R = {
   photoAfter: 9,       // кнопка снимка появляется и без твирла
   px: [600, 800],      // px — снимок
   pose: 0.62,          // встать в позу перед вспышкой
+  half: 0.50,          // м: такой подол кадр «photo» ещё вмещает; шире — камера отходит
   cry: 0.8,            // оборотов — и у неё вырывается реплика
   after: 2.4,          // после вспышки: аплодисменты и последняя реплика; касание — сразу дальше
 };
@@ -24,7 +25,8 @@ const R = {
 const LOW = { pos: [0, .50, 5.6], at: [0, .627, 0], fov: 27.4 }, MEET = { pos: [0, .57, 5.5], at: [0, .65, 0], fov: 28.4 };
 /** Воздух места: что летает и какой ветер ловит юбка — [м/с по x, по z, порывы]. */
 const PLACE = { garden: ['petals', .45, .15, .35], opera: ['gold', 0, 0, 0], ball: ['fireflies', .2, 0, .2], winter: ['snow', .5, .2, .45], atelier: ['dust', 0, 0, 0] };
-const POSES = ['pose1', 'pose2', 'pose3'], TEXT = { swipe: { ru: 'Проведите — она закружится', en: 'Swipe — and she twirls' } };
+/** Позы для снимка. Где руки в стороны, у экрана свой кадр: кисти не режутся, а низ не уходит за нарисованный пол. */
+const POSES = ['pose1', 'pose2', 'pose3'], WIDE = { pose3: { pos: [.05, 1.20, 7.6], at: [.05, .84, 0], fov: 24.5 } }, TEXT = { swipe: { ru: 'Проведите — она закружится', en: 'Swipe — and she twirls' } };
 
 export function createReveal(ctx) {
   const twirl = createTwirl(ctx, { base: 'reveal' }), timers = createTimers(), talk = createTalk(ctx), speed = createSpeed(), cp = new THREE.Vector3(), ca = new THREE.Vector3(), gaze = new THREE.Vector3(), wind = new THREE.Vector3();
@@ -36,10 +38,10 @@ export function createReveal(ctx) {
   function enter(p) {
     const r = ++run, { stage, ui, audio, heroine: h, garment } = ctx, alive = () => r === run; order = p.order; again = !!p.again; tutorial = !!p.tutorial; shown = posed = hint = greet = false; early = 0; url = null; phase = 'stage'; timers.clear(); twirl.reset(); talk.begin(order);
     const result = new Promise((res) => { done = res; }), [, wx, wz, gust] = PLACE[order.scene] || PLACE.atelier; stage.prepare?.(order.scene); twirl.onPeak = (k) => { humTo = .55 + .4 * k; timers.after(1.4, () => { humTo = .3; }); };
-    if (again) { h.play('idle'); h.face('joy', .3); h.group.position.set(0, 0, 0); stage.rig.shot('reveal', { dur: .8 }); hear(.3); play(); return result; }
+    if (again) { h.play('idle'); h.face('joy', .3); h.group.position.set(0, 0, 0); stage.rig.shot('reveal', { dur: .8 }); twirl.strew(order.scene); hear(.3); play(); return result; }
     ui.tray(null); ui.chips(null); ui.next(null); ui.hint(null);
     ui.curtain(async () => {
-      await stage.setScene(order.scene, { dur: 0 }); if (!alive()) return; ui.wishes(null); ui.steps(null); audio?.music(order.scene); stage.fx.ambient((PLACE[order.scene] || [])[0] || null); garment.wind?.(wind.set(wx, 0, wz), gust);
+      await stage.setScene(order.scene, { dur: 0 }); if (!alive()) return; twirl.strew(order.scene); ui.wishes(null); ui.steps(null); audio?.music(order.scene); stage.fx.ambient((PLACE[order.scene] || [])[0] || null); garment.wind?.(wind.set(wx, 0, wz), gust);
       h.group.position.set(0, 0, -R.from); h.group.rotation.set(0, 0, 0); h.look(null); h.play('walk', { fade: 0, speed: R.walk / (h.stride || R.stride) }); h.face('smile', 0); free(LOW, 0); free(MEET, R.from / R.walk + .4); hear(.34); phase = 'walk';
     });
     return result;
@@ -60,7 +62,7 @@ export function createReveal(ctx) {
   /** Снимок: доворачивается лицом, встаёт в позу, вспышка, карточка. */
   function photo() { if (phase !== 'play') return; phase = 'photo'; shotAt = 0; posed = false; talk.hush(); ctx.ui.next(null); noHint(); greet = false; twirl.land(); }
   function pose() {
-    const r = run, { stage, audio, heroine: h } = ctx; posed = true; h.look(null); h.play(POSES[(order.n || 0) % POSES.length], { fade: .4 }); h.face('joy', .3); stage.rig.shot('photo', { dur: R.pose + .25 });
+    const r = run, { stage, audio, heroine: h } = ctx, name = POSES[(order.n || 0) % POSES.length]; posed = true; h.look(null); h.play(name, { fade: .4 }); h.face('joy', .3); if (WIDE[name]) free(WIDE[name], R.pose + .25); else stage.rig.shot('photo', { dur: R.pose + .25, zoom: clamp(R.half / twirl.reach, .74, 1) });
     timers.after(R.pose + .3, async () => { stage.fx.flash(1); audio?.play('camera'); audio?.play('applause', { gain: .7 }); ctx.haptic?.('pop'); humTo = .8; const u = await stage.photo(...R.px); if (r !== run) return; url = u; talk.say('photo'); timers.after(R.after, () => finish({ photo: u })); });
   }
 

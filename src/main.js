@@ -48,6 +48,11 @@ const store = {
 };
 function readSave() { let raw = null; try { raw = JSON.parse(store.get(SAVE_KEY) || 'null'); } catch { /* битый сейв */ } return core.migrate(raw); }
 function persist() { if (G.save) store.set(SAVE_KEY, JSON.stringify(G.save)); }
+/** Черновик заказа — платье ровно таким, какое оно сейчас: перед уходом со страницы, сворачиванием и выходом на титул. */
+function saveDraft() {
+  if (!G.save?.draft || !G.stepId || !G.order || !ctx.garment) return;
+  ctx.save = core.setDraft(G.save, G.order, STEPS.indexOf(G.stepId), structuredClone(ctx.garment.dress));
+}
 function keepPhoto(id, url) {
   if (!url) return;
   const keys = (G.save.album || []).slice(-MAIN.photoKeep).map((a) => PHOTO_KEY + a.id);
@@ -110,10 +115,10 @@ function restart() { wipe(); G.save = null; G.ready = false; location.reload(); 
 
 function dressForTitle() {
   const last = (G.save.album || []).filter((a) => a.dress).at(-1);
-  return last ? structuredClone(last.dress) : core.sampleDress(ORDERS[TITLE_ORDER]);
+  return last ? structuredClone(last.dress) : core.sampleDress(ORDERS[TITLE_ORDER], { showcase: true });
 }
 async function title() {
-  const run = ++G.run; leaveStep();
+  saveDraft(); const run = ++G.run; leaveStep();
   const { stage, garment, audio, ui } = ctx, next = core.nextOrder(G.save), free = !next || G.save.unlockAll || G.save.album.length >= MAIN.freeAfter;
   ui.menu(null); ui.steps(null); ui.wishes(null);
   await useHeroine((G.save.album || []).at(-1)?.client || 'iris');
@@ -148,7 +153,7 @@ async function playOrder(order, draft) {
   };
   if (G.screen === 'boot') await enter(); else { ui.screen(null); await ui.curtain(enter); } if (!alive()) return;
   if (!from) { const h = ctx.heroine; h.play('curtsy', { fade: .3 }).then(() => { if (alive() && ctx.heroine === h && !G.stepId) h.play('idle'); }); await ask('order', { order }, 'start'); if (!alive()) return; }
-  ui.screen(null); ui.wishes(order, order.wishes.map(() => 0));
+  ui.screen(null); ui.wishes(order, from ? core.evaluate(garment.dress, order).wishes.map((w) => w.got) : order.wishes.map(() => 0));
   ui.menu(async () => { const a = await settings(true); if (a === 'home') title(); else if (a !== 'reset' && G.stepId) screenLog(G.stepId); });
   let photo = null;
   for (let k = from; k < STEPS.length; k++) {
@@ -156,7 +161,10 @@ async function playOrder(order, draft) {
     ui.steps(k, STEPS.length); step = steps[id]; G.stepId = id; screenLog(id, order.id);
     const p = step.enter({ dress: garment.dress, order, tutorial: order.n === 1 && !G.save.album.length }); if (G.auto) wait(MAIN.autoWait).then(() => { if (alive() && G.stepId === id) steps[id].auto(); });
     const r = (await p) || {}; if (!alive()) return;
-    if (id === 'cut') garment.dress.craft.cut = clamp(r.acc ?? 0); if (id === 'sew') garment.dress.craft.seam = clamp(r.acc ?? 0);
+    if (id === 'cut' || id === 'sew') { // точность и след руки уходят в платье: их читают оценка, карточка и сама ткань
+      const key = id === 'cut' ? 'cut' : 'seam', craft = garment.dress.craft; craft[key] = clamp(r.acc ?? 0); if (r.line) craft[key + 'Line'] = Array.from(r.line); else delete craft[key + 'Line'];
+      garment.setCraft?.(craft);
+    }
     if (r.photo) photo = r.photo;
     log('event', 'step.done', id + (r.acc != null ? ' acc=' + r.acc.toFixed(2) : '')); leaveStep();
   }
@@ -216,7 +224,8 @@ function pace(real) {
   const next = { high: 'mid', mid: 'low' }[ctx.stage.q.tier]; if (next) { ctx.stage.setTier(next); log('event', 'tier', next + ' (' + G.ms.toFixed(1) + ' мс)'); }
 }
 setInterval(() => { if (G.ready && !document.hidden && performance.now() - lastRaf > 200) tick(clock()); }, MAIN.watchdog);
-document.addEventListener('visibilitychange', () => { last = clock(); if (document.hidden && G.save) persist(); log('event', document.hidden ? 'pause' : 'resume'); });
+document.addEventListener('visibilitychange', () => { last = clock(); if (document.hidden) saveDraft(); log('event', document.hidden ? 'pause' : 'resume'); });
+addEventListener('pagehide', saveDraft);
 
 let size = '';
 function fit() {

@@ -11,6 +11,7 @@ export const ACC_FRAG = /* glsl */`${HEAD}
 varying vec2 vU; varying vec3 vObj; uniform int uKind; uniform vec3 uC2; uniform vec4 uP; uniform float uRelief, uTime, uObj; uniform sampler2D tNoise;
 uniform sampler2D tMap, tNrm; uniform vec3 uMapPx;   // uMapPx: размер текселя и «есть карта нормалей»
 ${LIGHT}
+const float PEARL_HL = 5.5;   // жемчуг: блик — окошко в четверть бусины с ярким зерном; просто узкий блик на бусине в несколько пикселей пропадал
 vec3 h3( vec3 p ) { p = fract( p * vec3( .1031, .1030, .0973 ) ); p += dot( p, p.yxz + 33.33 ); return fract( ( p.xxy + p.yxx ) * p.zyx ); }
 float lum( vec3 c ) { return dot( c, vec3( .3, .55, .15 ) ); }
 vec3 envD( vec3 V, vec3 d, float r ) { return envR( V, normalize( V + d + 1e-4 ), r ); }   // комната в произвольном направлении
@@ -39,12 +40,12 @@ void main() {
   else if ( uKind == 10 ) { vec3 p = vObj * uObj; float r = texture2D( tNoise, vec2( p.x * .9 + p.y * .7, p.z * .06 ) ).r, f = texture2D( tNoise, vec2( p.x * 7. + p.y * 5., p.z * .22 ) ).a; alb *= mix( .58, 1.22, smoothstep( .25, .75, r ) ) * ( .86 + .24 * f ); }
   else if ( uKind == 11 ) alb *= tx.rgb;
 
-  float NV = saturate( abs( dot( N, V ) ) ) * .999 + .001, iV = 1. - NV, sh = keyShadow(), win = mix( .4, 1., sh ), a = rough * rough; vec3 dif = vec3( 0. ), spc = vec3( 0. ), F = mix( vec3( F0 ), alb, metal ); if ( uKind == 6 ) F *= mix( vec3( 1. ), uC2, .65 );   // блик шёлка окрашен нитью, иначе цвет пыльный
+  float NV = saturate( abs( dot( N, V ) ) ) * .999 + .001, iV = 1. - NV, sh = keyShadow( gl_FrontFacing ? 0. : 1. ), win = mix( .4, 1., sh ), a = rough * rough; vec3 dif = vec3( 0. ), spc = vec3( 0. ), F = mix( vec3( F0 ), alb, metal ); if ( uKind == 6 ) F *= mix( vec3( 1. ), uC2, .65 );   // блик шёлка окрашен нитью, иначе цвет пыльный
   #if NUM_DIR_LIGHTS > 0
   for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
     vec3 L = directionalLights[ i ].direction, E = directionalLights[ i ].color * ( i == 0 ? sh : 1. ), H = normalize( L + V ); float nlr = dot( N, L ), nl = saturate( nlr ), NH = saturate( dot( N, H ) );
     dif += E * ( saturate( ( nlr + wrap ) / ( 1. + wrap ) ) + trans * saturate( - nlr ) );
-    float s1 = min( Diso( a, NH ) * Vis( a, nl, NV ), 40. ); vec3 Fh = F + ( 1. - F ) * F5( saturate( dot( V, H ) ) );
+    float s1 = uKind == 3 ? PEARL_HL * ( .55 * smoothstep( .950, .985, NH ) + 1.2 * smoothstep( .984, .996, NH ) ) : min( Diso( a, NH ) * Vis( a, nl, NV ), 40. ); vec3 Fh = F + ( 1. - F ) * F5( saturate( dot( V, H ) ) );
     spc += E * nl * Fh * s1 * mix( .4, 1., ao );
     if ( metal > .5 ) spc += E * nl * F * Diso( .5, NH ) * Vis( .5, nl, NV ) * .7 * ao;
     if ( uKind == 6 ) spc += E * nl * uC2 * Diso( .36, NH ) * Vis( .36, nl, NV ) * .24 * ao;
@@ -62,8 +63,8 @@ void main() {
   if ( uKind == 0 ) col += ( irr + dif ) * alb * pow( iV, 3. ) * .25;                             // нить светится по краю
   else if ( uKind == 2 ) col += irr * alb * ( .10 + pow( iV, 2. ) * .5 );                             // пух ловит свет изнутри
   else if ( uKind == 3 ) { // жемчуг: перламутр меняет оттенок от центра к краю, внутри мягкий свет, по краю — отражение комнаты
-    vec3 nac = mix( vec3( 1., .80, .86 ), mix( vec3( .84, 1., .93 ), vec3( 1., .97, .90 ), smoothstep( .45, .92, NV ) ), smoothstep( .05, .55, NV ) );
-    col = dif * mix( vec3( 1. ), nac, .7 ) * mix( .52, .86, pow( NV, 1.4 ) ) + spc * 1.6 + envR( V, N, .10 ) * nac * ( .09 + .75 * F5( NV ) ) * win + envR( V, N, .45 ) * nac * .20 * win + alb * irr * pow( NV, 3. ) * .14; }
+    vec3 nac = mix( vec3( 1., .82, .90 ), mix( vec3( .93, .96, 1.03 ), vec3( 1., .97, .95 ), smoothstep( .45, .92, NV ) ), smoothstep( .05, .60, NV ) );
+    col = dif * nac * mix( .40, .82, pow( NV, 1.5 ) ) + spc * 1.6 + envR( V, N, .10 ) * nac * ( .09 + .75 * F5( NV ) ) * win + envR( V, N, .45 ) * nac * .20 * win + alb * irr * pow( NV, 3. ) * .14; }
   else if ( uKind == 4 ) { // камень: комната преломляется в гранях, цвет густеет внутри
     vec3 j = h3( floor( vObj * uObj * 5. ) ) - .5, r = refract( - V, N, .58 ), d1 = reflect( r, normalize( - N + j * .9 ) ), d2 = reflect( r, normalize( - N - j.zxy * 1.1 ) ); vec3 ins = envD( V, d1, .04 ) * .8 + envD( V, d2, .10 ) * .6 + irr * .5;
     col = ins * mix( alb * alb, alb, NV ) * 2.1 + envR( V, N, .03 ) * ( .10 + .9 * F5( NV ) ) * win + spc; }

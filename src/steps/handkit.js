@@ -119,16 +119,16 @@ export function inkFor(f) { const l = lum(f.color); return l > .42 ? '#3558a6' :
 let _chalkTex = null, _soft = null, _ring = null;
 export const tex = { get chalk() { return _chalkTex || (_chalkTex = (() => { return chalkTexture(); })()); }, get soft() { return _soft || (_soft = spotTexture('soft')); }, get ring() { return _ring || (_ring = spotTexture('ring')); } };
 /** Меловая черта: рисуется от начала; впереди лезвий, пока ждём палец, по ней бегут бусины — куда вести. flow = 0: без бусин; dash — шаг пунктира, м; back — сколько мела остаётся позади лезвия или иглы; halo — ореол. */
-export const chalkMaterial = (ink, w, flow = 1, dash = 0, back = .5, halo = .26) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide,
-  uniforms: { tC: { value: tex.chalk }, uCol: { value: new THREE.Color(ink) }, uDraw: { value: 1 }, uHead: { value: 0 }, uTime: { value: 0 }, uIdle: { value: 1 }, uW: { value: w }, uFlow: { value: flow }, uDash: { value: dash }, uBack: { value: back }, uHalo: { value: new THREE.Color(lum(ink) > .35 ? '#2c0f1e' : '#fff6e8') }, uHaloA: { value: halo } },
+export const chalkMaterial = (ink, w, flow = 1, dash = 0, back = .5, halo = .26, fade = 0) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide,
+  uniforms: { tC: { value: tex.chalk }, uCol: { value: new THREE.Color(ink) }, uDraw: { value: 1 }, uHead: { value: 0 }, uTime: { value: 0 }, uIdle: { value: 1 }, uW: { value: w }, uFlow: { value: flow }, uDash: { value: dash }, uBack: { value: back }, uFade: { value: fade }, uHalo: { value: new THREE.Color(lum(ink) > .35 ? '#2c0f1e' : '#fff6e8') }, uHaloA: { value: halo } },
   vertexShader: 'attribute float aS, aV; varying vec2 vQ; void main() { vQ = vec2( aS, aV ); gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1. ); }',
-  fragmentShader: `uniform sampler2D tC; uniform vec3 uCol; uniform float uDraw, uHead, uTime, uIdle, uW, uFlow, uDash, uBack, uHaloA; uniform vec3 uHalo; varying vec2 vQ;
+  fragmentShader: `uniform sampler2D tC; uniform vec3 uCol; uniform float uDraw, uHead, uTime, uIdle, uW, uFlow, uDash, uBack, uFade, uHaloA; uniform vec3 uHalo; varying vec2 vQ;
 void main() {
   if ( vQ.x > uDraw || vQ.x < -.0004 ) discard; float g = texture2D( tC, vec2( vQ.x * 16., vQ.y * 90. ) ).r, d = vQ.x - uHead, ahead = smoothstep( -.003, .004, d );
   float q = ( d - .012 ) / .060 - uTime * 1.5 * uFlow, cell = abs( fract( q ) - .5 ) * .060, bead = smoothstep( .0100, .0035, cell ) * smoothstep( .012, .030, d ) * smoothstep( .34, .16, d ) * uIdle * abs( uFlow );  // бусины бегут вперёд от лезвий и тают
   float hw = uW * ( 1. + 1.05 * bead ), r = abs( vQ.y ) + ( g - .5 ) * .0017, aa = fwidth( vQ.y ) * .8, line = 1. - smoothstep( hw - aa, hw + aa * .5, r ), dash = 1.; if ( uDash > 0. ) { float k = abs( fract( vQ.x / uDash ) - .5 ) * uDash; dash = 1. - smoothstep( uDash * .30 - fwidth( vQ.x ), uDash * .30 + fwidth( vQ.x ), k + ( g - .5 ) * .0010 ); line *= dash; }
   float k = line * ( .58 + .42 * smoothstep( .16, .55, g ) ), h = uHaloA * ( 1. - smoothstep( hw, hw + .0022, r ) ) * dash, a = k + h * ( 1. - k );  // ореол другого тона: черта видна и на пайетках, и на парче
-  gl_FragColor = vec4( mix( uHalo, uCol, k / max( a, 1e-3 ) ), a * mix( uBack, 1., ahead ) ); }` });
+  gl_FragColor = vec4( mix( uHalo, uCol, k / max( a, 1e-3 ) ), a * mix( uBack, 1., uFade > 0. ? max( ahead, exp( min( d, 0. ) / uFade ) ) : ahead ) ); }` });
 /** Лента из w рядов вдоль контура: aS — путь, aV — поперёк. */
 export function ribbon(n, w, a, mat) {
   const g = new THREE.BufferGeometry(), S = new Float32Array(n * w), ix = []; for (let i = 0; i < n; i++) for (let j = 0; j < w; j++) { const q = i * w + j; S[q] = a[i]; if (i && j) ix.push(q - w - 1, q - w, q - 1, q - 1, q - w, q); }

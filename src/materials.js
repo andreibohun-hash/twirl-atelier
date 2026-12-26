@@ -12,8 +12,8 @@ import { GRADE_GLSL } from './shaders/post.js';
 /** Характер семейств. k: [шероховатость блика, вытянутость вдоль нити, сила блика, отлив/плотность слоя];
  *  k2: [сборка, помятость, частота плетения 1/м, рельеф плетения]; lin — изнанка: доля своего цвета. */
 const LOOK = {
-  satin:   { k: [.25, 3.6, 1.0, 1.0],  k2: [.50, .22, 40, .03], lin: .46 },
-  velvet:  { k: [.90, 1.0, 1.0, 0],    k2: [.42, .05, 60, .05], lin: .42 },
+  satin:   { k: [.25, 3.6, 1.0, 1.0],  k2: [.50, .22, 40, .03], lin: .60 },
+  velvet:  { k: [.90, 1.0, 1.0, 0],    k2: [.42, .05, 60, .05], lin: .60 },
   chiffon: { k: [.55, 1.0, 1.0, .52],  k2: [.55, .14, 66, .10], lin: 1 },
   cotton:  { k: [.90, 1.0, 1.0, 0],    k2: [.48, .16, 44, .26], lin: 1 },
   brocade: { k: [.40, 1.0, 1.0, 0],    k2: [.28, .06, 40, .10], lin: .5 },
@@ -112,7 +112,7 @@ export async function createMaterials(stage) {
     /** Отделка. uv ленты: x — в повторах рисунка (метры / repeat), y — 1 у пришивного края, 0 у свободного. */
     trim(id, { color, fabric } = {}) {
       const t = byId(TRIMS, id) || TRIMS[0], c = color || t.color; if (t.id === 'ruffle_self') return M.fabric(fabric || 'satin_ivory');
-      if (t.id === 'ribbon_satin') return cloth('satin', { color: c, color2: tint(c, .66), name: 'ribbon' }); if (t.id === 'pearls') return stuff('pearl', { color: c, size: t.width });
+      if (t.id === 'ribbon_satin') return cloth('satin', { color: c, color2: tint(c, .66), name: 'ribbon' }); if (!t.art) return stuff('pearl', { color: c, size: t.width });   // без картинки — жемчуг: нить и гирлянды
       if (t.id === 'braid_gold') { const g = C(c); return stuff('braid', { color: c, color2: new THREE.Color(g.r / GOLD.r, g.g / GOLD.g, g.b / GOLD.b), pic: art('trims', t.art, WHITE) }); }
       return stuff(t.id === 'feather_soft' ? 'feather' : 'lace', { color: c, pic: art('trims', t.art, WHITE) });
     },
@@ -152,7 +152,7 @@ export async function createMaterials(stage) {
   }
   /** Волнистая полоса отделки для образца: x — вдоль, y — поперёк, uv как у ленты на платье. */
   function strip(t, y0, tall) {
-    const n = 90, W = .40, g = new THREE.PlaneGeometry(1, 1, n, 6), p = g.attributes.position, uv = g.attributes.uv, rep = t.repeat < .05 ? t.repeat * (tall / t.width) : t.repeat * (tall / t.width); for (let i = 0; i < p.count; i++) { const x = uv.getX(i) - .5, v = uv.getY(i); p.setXYZ(i, x * W, y0 + (v - 1) * tall + Math.sin(x * 9 + y0 * 20) * .010, .034 + Math.sin(x * 17 + y0 * 30) * .009 * (1.5 - v) - (v - .5) * (v - .5) * .02); uv.setXY(i, x * W / rep, v); } g.computeVertexNormals(); return g;
+    const n = 90, W = .40, g = new THREE.PlaneGeometry(1, 1, n, 6), p = g.attributes.position, uv = g.attributes.uv, rep = t.repeat < .05 ? t.repeat * (tall / t.width) : t.repeat * (tall / t.width); for (let i = 0; i < p.count; i++) { const x = uv.getX(i) - .5, v = uv.getY(i); p.setXYZ(i, x * W, y0 + (v - 1) * tall + Math.sin(x * 9 + y0 * 20) * .010, .034 + Math.sin(x * 17 + y0 * 30) * .009 * (1.5 - v) - (v - .5) * (v - .5) * .02); uv.setXY(i, x * W / rep + (t.width > .2 ? .5 : 0), v); } g.computeVertexNormals(); return g;   // у широкой аппликации главная роза — посередине
   }
   /** Оборка для образца: сверху сборка, книзу веер волн, край виден чуть сверху — ложится буквой S; aux — сборка и тень в складке. */
   function frill(r) {
@@ -167,8 +167,12 @@ export async function createMaterials(stage) {
     else {
       g.add(S.back); S.back.scale.set(1.25, 1.25, t ? .30 : .55); S.back.position.z = -.012; S.back.rotation.z = 2.4;
       if (t && t.id === 'pearls') { const s = new THREE.SphereGeometry(1, 28, 20), mat = M.trim(id); for (let r = 0; r < 3; r++) for (let i = 0; i < 12; i++) { const x = (i - 5.5) * .031 + r * .012, m = add(s, mat); m.position.set(x, .085 - r * .085 + Math.sin(x * 11 + r) * .016 - x * x * .9, .040); m.scale.setScalar(.0148); } }
+      else if (t && t.id === 'garland_pearl') { // две гирлянды внахлёст: дуги из бусин, в стыках крупная жемчужина с каплей
+        const s = new THREE.SphereGeometry(1, 24, 18), mat = M.trim(id), bead = (x, y, r, z = .034, tall = 1) => { const m = add(s, mat); m.position.set(x, y, z); m.scale.set(r, r * tall, r); };
+        for (let row = 0; row < 2; row++) for (let a = -1; a < 2; a++) { const x0 = (a + row * .5 - .25) * .19, y0 = .142 - row * .140; for (let i = 0; i < 13; i++) { const u = (i + .5) / 13, k = 2 * u - 1; bead(x0 + .19 * (u - .5), y0 - .100 * (1 - k * k), .0105, .030 + row * .004); } bead(x0 - .095, y0 + .004, .0185, .038); bead(x0 - .095, y0 - .040, .0120, .036, 1.6); }
+      }
       else if (t && t.id === 'ruffle_self') for (let r = 0; r < 3; r++) add(frill(r), M.fabric('satin_rose'));
-      else if (t) { const tall = { ribbon_satin: .052, braid_gold: .062, feather_soft: .13, lace_flora: .13, lace_scallop: .105 }[t.id] || .1, rows = tall > .1 ? 2 : 3, gap = tall > .1 ? .145 : .098; for (let r = 0; r < rows; r++) add(strip(t, (rows - 1) / 2 * gap + tall / 2 - r * gap, tall), M.trim(id)); }
+      else if (t) { const tall = { ribbon_satin: .052, braid_gold: .062, feather_soft: .13, lace_flora: .13, lace_scallop: .105, applique_rose: .30 }[t.id] || .1, rows = tall > .2 ? 1 : tall > .1 ? 2 : 3, gap = tall > .1 ? .145 : .098; for (let r = 0; r < rows; r++) add(strip(t, (rows - 1) / 2 * gap + tall / 2 - r * gap, tall), M.trim(id)); }
       else { const d = byId(DECOR, id), o = model(id).scene; if (o) { const m = o.clone(true), mat = M.decor(id); trash.push(mat); m.traverse((x) => { if (x.isMesh) { x.material = mat; x.castShadow = x.receiveShadow = true; } }); const b = new THREE.Box3().setFromObject(m), c = b.getCenter(new THREE.Vector3()), e = b.getSize(new THREE.Vector3()), k = .235 / Math.max(e.x, e.y); m.scale.multiplyScalar(k); m.position.set(-c.x * k, -c.y * k, .045 - b.min.z * k); g.add(m); } }
     }
     const F = stage.form.value.z, W = stage.wind.value, old = renderer.getRenderTarget(), au = renderer.shadowMap.autoUpdate, nu = renderer.shadowMap.needsUpdate; stage.form.value.z = 0; stage.wind.value = 0; S.scene.add(g);
@@ -184,7 +188,8 @@ export async function createMaterials(stage) {
     const g = new THREE.Group(), put = (mat, geo = patch) => { const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; if (mat.userData.depth) m.customDepthMaterial = mat.userData.depth; g.add(m); };
     for (const id of ['satin_rose', 'velvet_wine', 'chiffon_blush', 'cotton_dots', 'brocade_gold', 'sequin_night']) put(M.fabric(id)); put(M.trim('lace_scallop')); put(M.decor('gem_drop')); put(M.decor('gem_drop'), tiny); const inst = new THREE.InstancedMesh(tiny, M.trim('pearls'), 1); inst.setMatrixAt(0, new THREE.Matrix4()); inst.castShadow = inst.receiveShadow = true; g.add(inst);
     // обычные материалы, которыми пользуются шаги (булавки, стежки, ворсинки): сами по себе, россыпью и россыпью с цветом — вместе с их теневыми вариантами
-    for (const [mat, kind] of [[new THREE.MeshStandardMaterial(), 0], [new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), 0], [new THREE.MeshStandardMaterial(), 1], [new THREE.MeshStandardMaterial(), 2], [new THREE.MeshPhysicalMaterial({ clearcoat: 1 }), 2], [new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), 0], [new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), 1]]) {
+    for (const [mat, kind] of [[new THREE.MeshStandardMaterial(), 0], [new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), 0], [new THREE.MeshStandardMaterial(), 1], [new THREE.MeshStandardMaterial(), 2], [new THREE.MeshPhysicalMaterial({ clearcoat: 1 }), 2], [new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), 0], [new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }), 1],
+      [new THREE.MeshBasicMaterial({ alphaMap: WHITE, transparent: true, depthWrite: false }), 1], [new THREE.MeshStandardMaterial({ map: WHITE, side: THREE.DoubleSide }), 0]]) {   // с картинкой и с маской: у них и тень собирается отдельно
       const m = kind ? new THREE.InstancedMesh(tiny, mat, 1) : new THREE.Mesh(tiny, mat); if (kind) m.setMatrixAt(0, new THREE.Matrix4()); if (kind > 1) m.setColorAt(0, new THREE.Color('#fff')); m.castShadow = m.receiveShadow = !mat.isMeshBasicMaterial; g.add(m);
     }
     return g;

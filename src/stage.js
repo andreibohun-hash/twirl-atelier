@@ -185,7 +185,7 @@ export async function createStage({ canvas, w, h, dpr = Math.min(globalThis.devi
   /** Один кадр: cam — чьими глазами, target — экран или цель снимка, Hd и Rf — рабочие цели под этот размер. */
   function draw(cam, target, Hd, Rf, chain, force) {
     if (lost || !B) return; renderer.info.reset(); const T = TIERS[stage.q.tier], U = set.U, small = !!SMALL[stage.sceneId]; frame++; if (!force) curtain();
-    cam.updateMatrixWorld(); U.uInvVP.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse); U.uCam.value.setFromMatrixPosition(cam.matrixWorld); U.uCamSet.value.copy(U.uCam.value).applyMatrix3(U.uSetRot.value); U.uFig.value.copy(fig).applyMatrix3(U.uSetRot.value); set.FU.uFig.value = fig;
+    cam.updateMatrixWorld(); U.uInvVP.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse); U.uCam.value.setFromMatrixPosition(cam.matrixWorld); U.uCamSet.value.copy(U.uCam.value).applyMatrix3(U.uSetRot.value); set.cover(); U.uFig.value.copy(fig).applyMatrix3(U.uSetRot.value); set.FU.uFig.value = fig;
     const seeAir = air.visible, odd = frame & 1, live = !small && root.visible && root.children.length > 0, useR = T.reflect > 0 && live && N[21] > .02; set.mesh.visible = air.visible = false;
     renderer.shadowMap.needsUpdate = false; let shade = force || !odd || T.shade < 2; U.uSh.value.y = small ? 0 : .62; U.uSh.value.z = small ? 0 : .55; U.uRefl.value.z = useR ? 1 : 0; U.tFloor.value = set.floorRT.texture;
     if (!force) set.floorPass(key, L.key);   // тень на полу — с прошлого кадра: на глаз незаметно, зато всегда одинаково; для снимка — с этого
@@ -208,7 +208,8 @@ export async function createStage({ canvas, w, h, dpr = Math.min(globalThis.devi
     const ms = stage.warmMs = {}; let t = performance.now(); const lap = (k) => { const n = performance.now(); ms[k] = Math.round(n - t); t = n; };
     for (const id of Object.keys(PLACES)) { if (!rooms.has(id)) rooms.make(id, PLACES[id]); await 0; } lap('rooms');
     Promise.all(Object.values(PLATE_OF).map(fetchPlate)).then(() => fetchPlate('table'));      // файлы — в фоне, сжатыми
-    const g = new THREE.Group(); g.position.set(0, .9, 0); g.scale.setScalar(.001); stage.warmers.forEach((f) => { try { const o = typeof f === 'function' ? f() : f; if (o) g.add(o); } catch (e) { log('event', 'warmer', e.message); } }); root.add(g); const vis = []; air.traverse((o) => { vis.push(o, o.visible); o.visible = true; });
+    const g = new THREE.Group(); g.position.set(0, .2, 0); g.scale.setScalar(.001);   // .2 м: ниже 42 см образцы видит и контактная тень
+    stage.warmers.forEach((f) => { try { const o = typeof f === 'function' ? f() : f; if (o) g.add(o); } catch (e) { log('event', 'warmer', e.message); } }); root.add(g); const vis = []; air.traverse((o) => { vis.push(o, o.visible); o.visible = true; });
     try { await renderer.compileAsync(scene, camera); } catch (e) { log('event', 'compile', e.message); } lap('compile');
     draw(camera, null, hdr, refl, undefined, true); draw(camera, null, hdr, refl, undefined, true); root.remove(g); for (let i = 0; i < vis.length; i += 2) vis[i].visible = vis[i + 1]; draw(camera, null, hdr, refl, undefined, true); lap('draw');
     for (const f of stage.afterWarm) await f(); draw(camera, null, hdr, refl, undefined, true); lap('samples'); log('event', 'warm', JSON.stringify(ms));

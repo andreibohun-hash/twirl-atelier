@@ -78,11 +78,12 @@ export const LIGHT = /* glsl */`
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0 && defined( SHADOWMAP_TYPE_PCF )
 #define SHT( x, y ) texture( directionalShadowMap[ 0 ], vec3( b + vec2( x, y ) * px, c.z ) )
 #endif
-float keyShadow() {
+const float BACK_LIFT = .0012;   // изнанка: сдвиг по нормали уводит её за саму ткань — подаём к свету на 14 мм, иначе лежит в собственной тени
+float keyShadow( float back ) {
   #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0 && defined( SHADOWMAP_TYPE_PCF )
     if ( ! receiveShadow ) return 1.;
     vec3 c = vDirectionalShadowCoord[ 0 ].xyz; vec2 e = abs( c.xy - .5 ); if ( max( e.x, e.y ) > .495 || c.z > 1. ) return 1.;
-    c.z += directionalLightShadows[ 0 ].shadowBias; vec2 sz = directionalLightShadows[ 0 ].shadowMapSize, px = 1. / sz, uv = c.xy * sz, b = floor( uv + .5 ), st = uv + .5 - b; b = ( b - .5 ) * px;
+    c.z += directionalLightShadows[ 0 ].shadowBias - back * BACK_LIFT; vec2 sz = directionalLightShadows[ 0 ].shadowMapSize, px = 1. / sz, uv = c.xy * sz, b = floor( uv + .5 ), st = uv + .5 - b; b = ( b - .5 ) * px;
     if ( uQ < .5 ) { vec2 w0 = 3. - 2. * st, w1 = 1. + 2. * st, o0 = ( 2. - st ) / w0 - 1., o1 = st / w1 + 1.; return ( w0.x * w0.y * SHT( o0.x, o0.y ) + w1.x * w0.y * SHT( o1.x, o0.y ) + w0.x * w1.y * SHT( o0.x, o1.y ) + w1.x * w1.y * SHT( o1.x, o1.y ) ) / 16.; }
     vec2 w0 = 4. - 3. * st, w2 = 1. + 3. * st, o0 = ( 3. - 2. * st ) / w0 - 2., o1 = ( 3. + st ) / 7., o2 = st / w2 + 2.;
     return ( w0.x * w0.y * SHT( o0.x, o0.y ) + 7. * w0.y * SHT( o1.x, o0.y ) + w2.x * w0.y * SHT( o2.x, o0.y ) + 7. * w0.x * SHT( o0.x, o1.y ) + 49. * SHT( o1.x, o1.y ) + 7. * w2.x * SHT( o2.x, o1.y )
@@ -123,6 +124,7 @@ uniform sampler2D tArt;
 ${CUT}
 const float FLAT_K = FAM == 0 ? .38 : .45;   // насколько заметнее помятость, когда ткань лежит на столе
 const float EDGE_AA = 2.0;                    // опора для угла у сгиба, в ширинах пикселя
+const vec3 IN_K = vec3( .20, .58, .34 );      // изнанка: свет от пола у талии и у подола, просвет сквозь ткань (доли ключа и контрового)
 
 #if FAM == 0
 // атлас: узкий блик (ширина, сила), основа (на свету, в тени), отлив (ширина, сила), окно (размытость, сила), дальний свет, контровой
@@ -177,8 +179,9 @@ void main() {
     float deep = mix( .52, 1., smoothstep( .02, .22, dot( diffuse, vec3( .3, .55, .15 ) ) ) ); alb *= mix( 1., .86, smoothstep( .40, .80, dot( diffuse, vec3( .3, .55, .15 ) ) ) ); float streak = w0.a - .5; alb *= 1. + streak * ( .10 + .10 * macro ) * mid; vec2 rip = textureLod( tNoise, vM * vec2( 1.5, .55 ), 3. ).rb - .5; Nd = normalize( Nd + B * ( streak * ( .03 + .05 * macro ) * mid + rip.x * .75 * flatK ) + T * rip.y * .45 * flatK );
     if ( inside > .5 ) { alb = mix( alb, uLin, .75 ); }
   #elif FAM == 1 // бархат: ворс приглажен пятнами, каждое ловит свет чуть иначе
-    vec4 nz = textureLod( tNoise, vM * vec2( 1.3, .9 ), 2.5 ), nf = texture2D( tNoise, vM * 9. ), nm = texture2D( tNoise, vM * vec2( 34., 21. ) ), ns = texture2D( tNoise, vM.yx * vec2( 23., 31. ) ); float soft1 = 1. - .85 * macro;
-    float nap = ( nz.r - .5 ) * 1.1 + ( nz.b - .5 ) * .5, grain = ( nf.g - .5 ) * close * soft1 + ( nm.g - .5 + ( ns.a - .5 ) * .8 ) * macro, blot = ( nf.a - .5 ) * mid * soft1, fuzz = grain + blot * .6;
+    // пятна ворса — облака нескольких размеров на повёрнутой сетке: одна клетка шума читалась квадратами
+    vec4 nz = textureLod( tNoise, vM * vec2( 1.3, .9 ), 2.5 ), nf = texture2D( tNoise, vec2( vM.x * .83 + vM.y * .56, vM.y * .83 - vM.x * .56 ) * vec2( 27., 17. ) ), nm = texture2D( tNoise, vM * vec2( 34., 21. ) ), ns = texture2D( tNoise, vM.yx * vec2( 23., 31. ) ); float soft1 = 1. - .85 * macro;
+    float nap = ( nz.r - .5 ) * 1.1 + ( nz.b - .5 ) * .5, grain = ( nf.b - .48 ) * 1.3 * mid * soft1 + ( nm.g - .5 + ( ns.a - .5 ) * .8 ) * macro, blot = ( nf.r - .48 ) * 1.5 * mid * soft1, fuzz = grain + blot * .6;
     Nd = normalize( Nd + T * nap * .38 + B * ( nz.b - .5 ) * .30 + ( T * blot + B * grain ) * .22 ); alb *= 1. + fuzz * .35;
     if ( inside > .5 ) alb = uLin;
   #elif FAM == 2 // шифон
@@ -204,13 +207,19 @@ void main() {
     float rimD = smoothstep( .80, 1., q.z ), hole = 1. - smoothstep( .09, .13, length( q.xy + vec2( 0., .42 ) ) ); alb = mix( diffuse, uC2, id.z * .55 ) * ( .72 + .56 * id.z ); ao *= mix( 1., 1. - .55 * rimD, mid ) * ( 1. - .7 * hole * big ); metal = .9;
     if ( inside > .5 ) { alb = uLin; metal = 0.; }
   #endif
-  // изнанка: свет приходит снизу, у подола светлее
-  ao *= mix( 1., mix( .34, .80, smoothstep( .1, 1., vP.y ) ), inside ); if ( inside > .5 ) rough = min( 1., rough + .25 );
+  // изнанка юбки: свет приходит снизу, у подола светлее; на столе она лежит открыто
+  float hemIn = smoothstep( .1, 1., vP.y );
+  #if FAM == 2
+    ao *= mix( 1., mix( .34, .80, hemIn ), inside );
+  #else
+    ao *= mix( 1., mix( .55, 1., hemIn ), inside * uForm.z );
+  #endif
+  if ( inside > .5 ) rough = min( 1., rough + .25 );
   // у самого сгиба угол к глазу меняется быстрее пикселя: без этой опоры вдоль складок бегут белые точки. wide — сгиб шире пикселя, контровому свету есть где лечь
   float bendPx = fwidth( NVg ), wide = 1. - smoothstep( .05, .24, bendPx ); NV = max( saturate( abs( dot( Nd, V ) ) ) * .999 + .001, min( bendPx * EDGE_AA, .6 ) ); float iV = 1. - NV, fold = smoothstep( -.15, .85, ao );
 
   // ── строчка у шва, мел и намётка на сколотом
-  float along = dot( vM, vec2( - gu.y, gu.x ) ), aa = pxm * .9;
+  float along = abs( gu.x ) > abs( gu.y ) ? vM.y : vM.x, aa = pxm * .9;   // шаг стежка — по одной оси: проекция на касательную дрожала вместе с ней и крошила строчку
   if ( hemFade > 0. && ed < .03 && gl > .2 ) {
     float line = 1. - smoothstep( .00045, .00045 + aa, abs( ed - .0125 ) ), dash = smoothstep( .0, .0006 + aa, .0016 - abs( fract( along / .0046 ) - .5 ) * .0046 ), st = line * dash * hemFade * sewn * ( 1. - .7 * inside );
     alb = mix( alb, uThread, st * .8 ); metal *= 1. - st; Nd = normalize( Nd + ( B * gu.x + T * gu.y ) * st * ( ed - .0125 ) * 900. );
@@ -222,7 +231,11 @@ void main() {
     if ( ed < texture2D( tNoise, vec2( along * 26., ed * 3. ) ).g * .0045 * free ) discard; ao *= 1. - .55 * rawF * max( side, 1. - step( .5, gl ) ) * ( 1. - smoothstep( 0., .0016 + aa, ed ) ) * hemFade; }
 
   // ── свет
-  vec3 aoD = aoTint( ao, alb ); float aoS = saturate( pow( NVg + ao, 1.6 ) - 1. + ao ); float sh = mix( 1., keyShadow(), shK ), win = mix( .38, 1., sh );  // win: где закрыт ключ, там закрыто и окно в отражении
+  vec3 aoD = aoTint( ao, alb ); float aoS = saturate( pow( NVg + ao, 1.6 ) - 1. + ao ); float sh = mix( 1., keyShadow( inside ), shK ), win = mix( .38, 1., sh );  // win: где закрыт ключ, там закрыто и окно в отражении
+  #if FAM == 1
+    // край ворса светлый только у самого сгиба: на широком склоне юбки в разлёте он густой, в цвет ткани, иначе вино уходит в розовый
+    float sharp = mix( .50, 1., smoothstep( 3., 18., bendPx / pxm ) ), rimV = pow( iV, 2.8 ) * sharp; vec3 vc = mix( min( diffuse * 2.4, vec3( 1. ) ), uC2, smoothstep( .10, .80, rimV ) );
+  #endif
   #if NUM_DIR_LIGHTS > 0
   // большая форма: к ключу обращённая сторона фигуры светлее, дальняя уходит в тень — объём читается раньше складок
   float form = mix( 1., mix( .42, 1.08, smoothstep( -.95, .55, dot( normalize( vForm ), directionalLights[ 0 ].direction ) ) ), uForm.z ); sh *= form; aoD *= mix( 1., form, .55 ); aoS *= mix( 1., form, .6 );
@@ -239,7 +252,7 @@ void main() {
     #elif FAM == 1
       // ворс: в лоб гаснет, по краю и на сгибе светится; светит и свет сзади
       float sinV = sqrt( 1. - min( NV * NV, 1. ) ), th = dot( Nd, H ), sinH = sqrt( max( 1. - th * th, 0. ) ); float ch = ( 2. + 1. / .16 ) * pow( max( sinH, .02 ), 1. / .16 * .5 ) * .159;
-      dif += E * soft * .26 * fold; spc += E * uC2 * ( ch * .30 * saturate( nlr + .20 ) + pow( sinV, 7. ) * saturate( nlr + .5 ) * .40 ) * uK.z * ( .15 + .85 * ao );
+      dif += E * soft * .26 * fold; spc += E * vc * ( ch * .30 * saturate( nlr + .20 ) + pow( sinV, 9. ) * saturate( nlr + .5 ) * .40 * sharp ) * uK.z * ( .15 + .85 * ao ) * ( 1. - .8 * inside );
     #elif FAM == 2
       float back = saturate( - nlr * .85 + .20 ); dif += E * ( soft * .78 + back * .62 * ( i == 0 ? 1. : 1.3 ) ) * mix( .34, 1., fold ); float a1 = .34; spc += E * nl * hor * Diso( a1, NH ) * Vis( a1, nl, NV ) * .09;
     #elif FAM == 3
@@ -252,6 +265,12 @@ void main() {
       spc += E * nl * hor * F * min( Diso( a1, NH ) * Vis( a1, nl, NV ), 26. ) * uK.z; spc += E * F * nl * hor * Diso( .5, NH ) * Vis( .5, nl, NV ) * .5;
     #endif
   }
+  #if FAM != 2
+  if ( inside > .5 ) { // под юбкой светло от пола, а складки видны на просвет: сзади по ним бьёт контровой
+    float dn = .62 - .38 * dot( Nd, ( viewMatrix * vec4( 0., 1., 0., 0. ) ).xyz ), k = mix( IN_K.x, IN_K.y, hemIn ) * uForm.z * ( 1. - .7 * sh );
+    dif += ( directionalLights[ 0 ].color * k * dn + directionalLights[ 2 ].color * IN_K.z * uForm.z * saturate( .15 - dot( Nd, directionalLights[ 2 ].direction ) ) ) * mix( .55, 1., fold );
+  }
+  #endif
   #endif
 
   // ── свет комнаты: рассеянный и отражения окон
@@ -266,7 +285,7 @@ void main() {
     float fr = F5( NV ); spc += ( r0 * win * ( mix( vec3( .07 ), uC2, .22 * deep ) + .50 * fr ) * S_WIN_K + r1 * uC2 * ( .07 + .45 * fr ) * S_FAR_K * deep ) * aoS * mix( 1., .35, inside );
     dif += irr * alb * aoD * S_SHADE;
   #elif FAM == 1
-    float rimV = pow( iV, 2.6 ); dif += irr * alb * aoD * .34; spc += ( irr * .55 + envR( V, Nd, .9 ) * .45 ) * uC2 * ( rimV * 1.05 + .02 ) * uK.z * ao * win * mix( 1., .25, inside );
+    dif += irr * alb * aoD * .34; spc += ( irr * .55 + envR( V, Nd, .9 ) * .45 ) * vc * ( rimV * 1.05 + .02 ) * uK.z * ao * win * mix( 1., .25, inside );
   #elif FAM == 2
     vec3 irb = getIBLIrradiance( - Nd ) * RECIPROCAL_PI; dif += ( irr * .56 + irb * .40 ) * alb * aoD; spc += envR( V, Nd, .55 ) * ( .035 + .30 * F5( NV ) ) * ao;
   #elif FAM == 3
