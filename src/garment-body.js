@@ -5,7 +5,7 @@ import { levels } from './garment-form.js';
 import { LEG_LEVELS } from './cloth.js';
 
 const N = 64;
-const HOLE = { n: 32, hug: .005, pad: .005, soft: 9, fallback: [1.2, .72] };   // пройма: точек, где лежит ткань над телом (м), запас вокруг кожи (м), проходов сглаживания, доли овала без сетки — верх и низ
+const HOLE = { n: 32, bins: 48, hug: .005, pad: .007, soft: 3 };   // пройма: столбцов рукава, точек обвода, где лежит ткань над телом (м), заход рукава на лиф (м), проходов сглаживания
 const inv4 = (m) => {                                    // обратная к аффинной 4×4 (по столбцам)
   const [a, b, c, , d, e, f, , g, h, i, , x, y, z] = m, A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, D = 1 / (a * A + b * B + c * C || 1e-9);
   const r = [A * D, (c * h - b * i) * D, (b * f - c * e) * D, 0, B * D, (a * i - c * g) * D, (c * d - a * f) * D, 0, C * D, (b * g - a * h) * D, (a * e - b * d) * D, 0];
@@ -68,22 +68,24 @@ weights(y, u, I, W, o) { this.mixTorso(y, u, 1); this.top4(I, W, o); }
   top4(I, W, o) { const A = this.acc, L = this.hit, n = this.hits; let sum = 0; for (let j = 0; j < 4; j++) { let best = -1, bw = 0; for (let i = 0; i < n; i++) if (A[L[i]] > bw) { bw = A[L[i]]; best = L[i]; } I[o + j] = best < 0 ? 0 : best; W[o + j] = bw; sum += bw; if (best >= 0) A[best] = 0; } for (let i = 0; i < n; i++) A[L[i]] = 0; this.hits = 0; const k = sum > 0 ? 1 / sum : 1; for (let j = 0; j < 4; j++) W[o + j] *= k; }
 
   /**
-   * Пройма: линия, по которой кожа руки выходит из натянутого лифа; по ней пришивается рукав. Снимается один раз с сетки героини,
-   * у каждой плечи свои. Углы: 0 вперёд, .25 вверх, .5 назад, .75 подмышка. Без сетки (тесты, заглушки) — овал по кольцу руки.
+   * Пройма: замкнутая линия, по которой кожа руки выходит из натянутого лифа; по ней пришивается рукав. Снимается один раз с сетки героини,
+   * у каждой плечи свои. Столбцы рукава разложены по длине линии, как при втачивании: 0 — перёд, .25 — верх плеча, .5 — спина, .75 — подмышка.
+   * Без сетки (тесты, заглушки) линию даёт труба руки: где она выходит из торса, а где снаружи с самого начала — её тень на лифе.
    */
   armhole(side) {
     const H = this.holes || (this.holes = {}); if (H[side]) return H[side];
-    const L = this.L, sg = side === 'L' ? 1 : -1, P = [0, 0, 0], Q = [0, 0, 0], aw = [0, 0], y = new Float32Array(HOLE.n), z = new Float32Array(HOLE.n); this.armPoint(side, 0, 0, P, Q); const zf = P[2]; this.armPoint(side, 0, .5, P, Q);
-    const yT = L.shoulder, yB = L.arm - .012, yc = (yT + yB) / 2, hy = (yT - yB) / 2, zc = (zf + P[2]) / 2, hz = (zf - P[2]) / 2, R = new Float32Array(HOLE.n), pos = this.skinRest();
-    if (pos) {
-      const { p, idx } = pos, e = new Float32Array(p.length / 3).fill(9); for (let i = 0; i < e.length; i++) { const x = p[i * 3], h = p[i * 3 + 1]; if (x * sg < .06 || x * sg > .28 || h < yB - .05 || h > L.neck + .02) continue; this.axis(h, aw); const a = x - aw[0], b = p[i * 3 + 2] - aw[1]; e[i] = Math.hypot(a, b) - this.radius(h, Math.atan2(a, b) / TAU, true) - HOLE.hug; }
-      for (let t = 0; t < idx.length; t += 3) for (let k = 0; k < 3; k++) { const i = idx[t + k], j = idx[t + (k + 1) % 3], a = e[i], b = e[j]; if (a > 8 || b > 8 || a < 0 === b < 0) continue; const f = a / (a - b), v = (lerp(p[i * 3 + 1], p[j * 3 + 1], f) - yc) / hy, u = (lerp(p[i * 3 + 2], p[j * 3 + 2], f) - zc) / hz, q = Math.hypot(u, v); if (q > 1.8) continue; const c = Math.round((Math.atan2(v, u) / TAU + 1) * HOLE.n) % HOLE.n; if (q > R[c]) R[c] = q; }
-    }
-    let got = 0; for (const v of R) if (v > 0) got++; if (got < HOLE.n * .6) for (let c = 0; c < HOLE.n; c++) R[c] = HOLE.fallback[Math.sin(c / HOLE.n * TAU) < -.3 ? 1 : 0];
-    for (let c = 0; c < HOLE.n; c++) if (!R[c]) { let a = 1, b = 1; while (!R[(c - a + HOLE.n) % HOLE.n]) a++; while (!R[(c + b) % HOLE.n]) b++; R[c] = -lerp(Math.abs(R[(c - a + HOLE.n) % HOLE.n]), R[(c + b) % HOLE.n], a / (a + b)); }
-    for (let k = 0; k < HOLE.soft; k++) { const o = R.map(Math.abs); for (let c = 0; c < HOLE.n; c++) R[c] = (o[(c + HOLE.n - 1) % HOLE.n] + 2 * o[c] + o[(c + 1) % HOLE.n]) / 4; }
-    for (let c = 0; c < HOLE.n; c++) { const a = c / HOLE.n * TAU, ry = Math.sin(a) * R[c] * hy, rz = Math.cos(a) * R[c] * hz, l = Math.hypot(ry, rz) || 1; y[c] = yc + ry * (1 + HOLE.pad / l); z[c] = zc + rz * (1 + HOLE.pad / l); }
-    return H[side] = { n: HOLE.n, y, z };
+    const n = HOLE.n, m = HOLE.bins, L = this.L, A = this.arms[side], sg = side === 'L' ? 1 : -1, P = [0, 0, 0], Q = [0, 0, 0], aw = [0, 0], pts = [], mesh = this.skinRest(), out = (x, y, z) => { this.axis(y, aw); const a = x - aw[0], b = z - aw[1]; return Math.hypot(a, b) - this.radius(y, Math.atan2(a, b) / TAU, true) - HOLE.hug; };
+    if (mesh) { const { p, idx } = mesh, e = new Float32Array(p.length / 3).fill(9); for (let i = 0; i < e.length; i++) { const x = p[i * 3], y = p[i * 3 + 1]; if (x * sg > .06 && x * sg < .28 && y > L.arm - .07 && y < L.neck + .02) e[i] = out(x, y, p[i * 3 + 2]); }
+      for (let t = 0; t < idx.length; t += 3) for (let k = 0; k < 3; k++) { const i = idx[t + k], j = idx[t + (k + 1) % 3], a = e[i], b = e[j]; if (a > 8 || b > 8 || a < 0 === b < 0) continue; const f = a / (a - b); pts.push([0, 1, 2].map((d) => lerp(p[i * 3 + d], p[j * 3 + d], f))); } }
+    if (pts.length < m) { pts.length = 0; for (let c = 0; c < m; c++) { let s = -.02, e = 1; for (let k = 0; k <= 40; k++) { const t = -.02 + k * .005; this.armPoint(side, t, c / m, P, Q); const f = out(P[0], P[1], P[2]); if (e < 0 && f >= 0) s = t; e = f; } this.armPoint(side, s, c / m, P, Q); pts.push(P.slice()); } }
+    // внешний обвод точек вокруг середины проймы, сглаженный
+    const lo = [0, 1, 2].map((d) => Math.min(...pts.map((q) => q[d]))), hi = [0, 1, 2].map((d) => Math.max(...pts.map((q) => q[d]))), yc = (lo[1] + hi[1]) / 2, zc = (lo[2] + hi[2]) / 2; let o = Array.from({ length: m }, () => null); const far = new Float32Array(m);
+    for (const q of pts) { const c = Math.round((Math.atan2(q[1] - yc, q[2] - zc) / TAU + 1) * m) % m, d = Math.hypot(q[1] - yc, q[2] - zc); if (d > far[c]) { far[c] = d; o[c] = q; } }
+    o = o.map((q, c) => { if (q) return q; let a = 1, b = 1; while (!o[(c - a + m) % m]) a++; while (!o[(c + b) % m]) b++; return [0, 1, 2].map((d) => lerp(o[(c - a + m) % m][d], o[(c + b) % m][d], a / (a + b))); }); for (let k = 0; k < HOLE.soft; k++) o = o.map((q, c) => [0, 1, 2].map((d) => (o[(c + m - 1) % m][d] + 2 * q[d] + o[(c + 1) % m][d]) / 4));
+    // рукав заходит на лиф: сверху больше, под мышкой начинается у самой кожи; точка — на ткани
+    o = o.map((q) => { let s = 0; for (let d = 0; d < 3; d++) s += (q[d] - A.p[d]) * A.t[d]; const l = Math.hypot(q[1] - yc, q[2] - zc) || 1, k = HOLE.pad * (1 - .8 * smooth(.02, .06, s)) / l, y = q[1] + (q[1] - yc) * k, z = q[2] + (q[2] - zc) * k; this.axis(y, aw); const v = Math.atan2(q[0] - aw[0], z - aw[1]), R = this.radius(y, v / TAU, true) + HOLE.hug; return [Math.sin(v) * R + aw[0], y, Math.cos(v) * R + aw[1]]; });
+    let top = 0, low = 0; o.forEach((q, c) => { if (q[1] > o[top][1]) top = c; if (q[1] < o[low][1]) low = c; }); const res = new Float32Array(n * 3), half = (dir, put) => { const w = [], at = [0]; for (let c = top; ; c = (c + dir + m) % m) { w.push(o[c]); if (c === low) break; } for (let i = 1; i < w.length; i++) at[i] = at[i - 1] + Math.hypot(w[i][0] - w[i - 1][0], w[i][1] - w[i - 1][1], w[i][2] - w[i - 1][2]); for (let i = 0, k = 0; i <= n / 2; i++) { const g = at[at.length - 1] * i / (n / 2); while (k < at.length - 2 && at[k + 1] < g) k++; const f = (g - at[k]) / (at[k + 1] - at[k] || 1); for (let d = 0; d < 3; d++) res[put(i) * 3 + d] = lerp(w[k][d], w[k + 1][d], f); } };
+    half(-1, (i) => (n / 4 - i + n) % n); half(1, (i) => (n / 4 + i) % n); return H[side] = { n, p: res };
   }
   /** Вершины сетки героини в позе покоя fit.json (метры) и треугольники; нет сетки — null. */
   skinRest() {

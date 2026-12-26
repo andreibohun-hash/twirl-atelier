@@ -14,7 +14,7 @@ import { createDecor } from './steps/decor.js';
 import { createReveal } from './steps/reveal.js';
 import { createTwirl } from './steps/twirl.js';
 import * as core from './core.js';
-import { ORDERS, SCENES, CLIENTS, byId } from './data.js';
+import { ORDERS, SCENES, CLIENTS, FABRICS, TRIMS, DECOR, byId } from './data.js';
 import { log, T, clamp, damp } from './util.js';
 
 const MAIN = {
@@ -226,21 +226,28 @@ function fit() {
 new ResizeObserver(fit).observe(frame); addEventListener('orientationchange', () => setTimeout(fit, 140)); setInterval(fit, MAIN.refit);
 
 // ───────────────────────────── запуск ─────────────────────────────
+/** Сборка сцены на секунды занимает главный поток, а сеть в это время свободна: тяжёлые файлы просим заранее, загрузчики потом возьмут их из кэша. */
+function prefetch(client) {
+  const h = 'assets/heroines/' + client + '/', list = [h + 'model.glb', h + 'fit.json', ...SCENES.map((s) => 'assets/plates/' + s.id + '.jpg'), 'assets/plates/table.jpg',
+    ...new Set(FABRICS.map((f) => f.map).filter(Boolean).map((x) => 'assets/fabrics/' + x + '.webp')), ...TRIMS.map((x) => x.art).filter(Boolean).map((x) => 'assets/trims/' + x + '.webp'), ...DECOR.map((d) => 'assets/props/' + d.id + '.glb')];
+  for (const u of list) fetch(u).catch(() => { /* загрузчик повторит сам */ });
+}
 async function boot() {
+  const T0 = performance.now(), marks = []; let prev = T0; const mark = (name) => { const n = performance.now(); marks.push(name + ' ' + Math.round(n - prev)); prev = n; };
   const w = frame.clientWidth, h = frame.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, MAIN.dprMax);
   G.save = readSave(); if (hash.has('reset')) { wipe(); G.save = core.newSave(); } if (hash.has('unlock')) G.save.unlockAll = true;
   const audio = ctx.audio = createAudio(), ui = ctx.ui = createUI({ root: document.getElementById('ui'), audio, haptic, M: null, core, save: G.save });
   const load = (k) => ui.loading?.(k); load(.04);
-  const stage = ctx.stage = await createStage({ canvas: cv, w, h, dpr }); size = ''; fit(); load(.25);
-  const M = ctx.M = await createMaterials(stage); ui.M = M; load(.45);
-  const client = core.draftOrder(G.save)?.client || G.save.album.at(-1)?.client || 'iris';
-  await useHeroine(client); load(.75);
-  ctx.garment = createGarment({ stage, M, heroine: ctx.heroine }); stage.root.add(ctx.garment.group); if (ctx.garment.ready) await ctx.garment.ready; load(.85);
+  const client = core.draftOrder(G.save)?.client || G.save.album.at(-1)?.client || 'iris'; prefetch(client); mark('ui');
+  const stage = ctx.stage = await createStage({ canvas: cv, w, h, dpr }); size = ''; fit(); load(.25); mark('stage');
+  const M = ctx.M = await createMaterials(stage); ui.M = M; load(.45); mark('materials');
+  await useHeroine(client); load(.75); mark('heroine');
+  ctx.garment = createGarment({ stage, M, heroine: ctx.heroine }); stage.root.add(ctx.garment.group); if (ctx.garment.ready) await ctx.garment.ready; load(.85); mark('garment');
   for (const id of STEPS) steps[id] = MAKERS[id](ctx);
   const twirl = createTwirl(ctx); titleStep = { pointer: twirl.pointer, update: twirl.update, auto() {}, leave() { twirl.stop?.(); } };
-  await M.preload([...core.unlocked(G.save)]); await stage.setScene('atelier', { dur: 0 }); load(.95);
-  if (stage.warm) await stage.warm(); last = clock(); G.ready = true; tick(clock()); load(1); requestAnimationFrame(loop);
-  await new Promise((r) => setTimeout(r, 250)); load(null); window.__ready = true; log('event', 'ready', size);
+  await M.preload([...core.unlocked(G.save)]); mark('fabrics'); await stage.setScene('atelier', { dur: 0 }); load(.95); mark('scene');
+  if (stage.warm) await stage.warm(); mark('warm'); last = clock(); G.ready = true; tick(clock()); load(1); mark('frame'); requestAnimationFrame(loop);
+  await new Promise((r) => setTimeout(r, 250)); load(null); window.__ready = true; log('event', 'ready', size + ', ' + Math.round(performance.now() - T0) + ' мс: ' + marks.join(', '));
   const from = [...hash].find((x) => x.startsWith('order=') || x.startsWith('step=')); if (from) return jump();
   title();
 }
