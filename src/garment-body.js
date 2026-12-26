@@ -1,0 +1,169 @@
+// garment-body.js — тело для кроя: читает fit.json, держит матрицы «покой → мир» по костям, отдаёт поверхность тела,
+// веса, оси рук и опоры для физики. Без three: кости — любые объекты с matrixWorld.elements (в тестах — простые заглушки).
+import { TAU, clamp, lerp, smooth } from './util.js';
+import { levels } from './garment-form.js';
+import { LEG_LEVELS } from './cloth.js';
+
+const N = 64;
+const HOLE = { n: 32, hug: .005, pad: .005, soft: 9, fallback: [1.2, .72] };   // пройма: точек, где лежит ткань над телом (м), запас вокруг кожи (м), проходов сглаживания, доли овала без сетки — верх и низ
+const inv4 = (m) => {                                    // обратная к аффинной 4×4 (по столбцам)
+  const [a, b, c, , d, e, f, , g, h, i, , x, y, z] = m, A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, D = 1 / (a * A + b * B + c * C || 1e-9);
+  const r = [A * D, (c * h - b * i) * D, (b * f - c * e) * D, 0, B * D, (a * i - c * g) * D, (c * d - a * f) * D, 0, C * D, (b * g - a * h) * D, (a * e - b * d) * D, 0];
+  r.push(-(r[0] * x + r[4] * y + r[8] * z), -(r[1] * x + r[5] * y + r[9] * z), -(r[2] * x + r[6] * y + r[10] * z), 1); return r;
+};
+const SHORT = { hips: 'Hips', spine: 'Spine', spine1: 'Spine1', chest: 'Spine2', neck: 'Neck', head: 'Head' };
+for (const [s, n] of [['L', 'Left'], ['R', 'Right']]) for (const [k, v] of [['shoulder', 'Shoulder'], ['arm', 'Arm'], ['fore', 'ForeArm'], ['hand', 'Hand'], ['thigh', 'UpLeg'], ['shin', 'Leg'], ['foot', 'Foot'], ['toe', 'ToeBase']]) SHORT[k + s] = n + v;
+const LONG = Object.fromEntries(Object.entries(SHORT).map(([k, v]) => [v, k]));
+
+/** Дополнить неполный fit (заглушки героинь): кости точками, веса — по высоте, руки — трубой. */
+function complete(fit) {
+  if (fit && fit.skin && fit.rest && fit.armL && fit.armL.r) return fit;
+  const f = { ...(fit || {}) }, P = f.bones || {}, B = { hips: [0, .95, 0], spine: [0, 1.05, 0], spine1: [0, 1.16, 0], chest: [0, 1.275, 0], neck: [0, 1.43, 0], head: [0, 1.51, 0], ...P };
+  for (const [s, k] of [['L', 1], ['R', -1]]) for (const [n, p] of [['shoulder', [.045, 1.39, 0]], ['arm', [.166, 1.374, 0]], ['fore', [.337, 1.17, 0]], ['hand', [.487, .99, 0]], ['thigh', [.088, .905, 0]], ['shin', [.094, .478, 0]], ['foot', [.097, .1, 0]], ['toe', [.1, .03, .1]]]) if (!B[n + s]) B[n + s] = [p[0] * k, p[1], p[2]];
+  f.bones = B; f.names = Object.keys(SHORT).map((k) => SHORT[k]); f.rest = f.names.map((n) => { const p = B[LONG[n]]; return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, p[0], p[1], p[2], 1]; });
+  const ix = (k) => f.names.indexOf(SHORT[k]), band = [['hips', B.hips[1]], ['spine', B.spine[1]], ['spine1', B.spine1[1]], ['chest', B.chest[1]], ['neck', B.neck[1] + .02]];
+  const T = f.torso && f.torso.y && f.torso.y.length > 3 ? f.torso : { y: [.78, .86, .95, 1.07, 1.17, 1.23, 1.3, 1.38, 1.42, 1.45], cx: Array(10).fill(0), cz: Array(10).fill(0), r: [.16, .165, .16, .115, .125, .135, .14, .14, .1, .06].flatMap((a) => Array.from({ length: N }, (_, i) => a * (.72 + .28 * Math.abs(Math.sin(i / N * TAU))))) };
+  const up = T.y[1] > T.y[0], rows = T.y.length, tr = { y: [], cx: [], cz: [], r: [] }; for (let k = 0; k < rows; k++) { const q = up ? k : rows - 1 - k; tr.y.push(T.y[q]); tr.cx.push(T.cx[q]); tr.cz.push(T.cz[q]); for (let i = 0; i < N; i++) tr.r.push(T.r[q * N + i]); } f.torso = tr;
+  const sk = { torso: { b: [], w: [] } }; for (const y of tr.y) for (let i = 0; i < N; i++) { let a = 0; while (a < band.length - 2 && y > band[a + 1][1]) a++; const t = Math.round(255 * smooth(band[a][1], band[a + 1][1], y)); sk.torso.b.push(ix(band[a][0]), ix(band[a + 1][0]), 0, 0); sk.torso.w.push(255 - t, t, 0, 0); }
+  for (const [s, k] of [['L', 1], ['R', -1]]) { const A = B['arm' + s], E = B['fore' + s], H = B['hand' + s], la = Math.hypot(E[0] - A[0], E[1] - A[1], E[2] - A[2]), lb = Math.hypot(H[0] - E[0], H[1] - E[1], H[2] - E[2]), m = 16, o = { s: [], p: [], t: [], x: [], z: [], r: [] }, w = { b: [], w: [] };
+    for (let q = 0; q < m; q++) { const S = (la + lb) * q / (m - 1), up2 = S < la, a = up2 ? A : E, b = up2 ? E : H, t = up2 ? S / la : (S - la) / lb, d = [0, 1, 2].map((i) => (b[i] - a[i]) / (up2 ? la : lb)); o.s.push(S); o.p.push(...[0, 1, 2].map((i) => lerp(a[i], b[i], t))); o.t.push(...d); const l = Math.hypot(d[0], d[1]) || 1; o.x.push(-d[1] / l * k, d[0] / l * k, 0); o.z.push(0, 0, 1); for (let i = 0; i < N; i++) { o.r.push(lerp(.048, .027, q / (m - 1))); const v = Math.round(255 * smooth(la - .05, la + .05, S)); w.b.push(ix('arm' + s), ix('fore' + s), 0, 0); w.w.push(255 - v, v, 0, 0); } }
+    f['arm' + s] = o; sk['arm' + s] = w; }
+  f.skin = sk; f.levels = levels({ bones: B }); f.partial = true; return f;
+}
+
+export class Body {
+  constructor(heroine) {
+    const fit = this.fit = complete(heroine && heroine.fit); this.heroine = heroine; this.L = levels(fit); this.partial = !!fit.partial;
+    // Кости: по имени из скелета, затем по коротким именам heroine.bones.
+    const list = (heroine && heroine.mesh && heroine.mesh.skeleton && heroine.mesh.skeleton.bones) || [], clean = (s) => String(s || '').replace(/^.*?mixamorig\d*[:_]?/i, '').replace(/^.*:/, ''), by = new Map(list.map((b) => [clean(b.name), b])), hb = (heroine && heroine.bones) || {};
+    this.nb = fit.names.length; this.nodes = fit.names.map((n) => by.get(n) || hb[LONG[n]] || null); this.inv = new Float32Array(this.nb * 16); fit.rest.forEach((m, i) => this.inv.set(inv4(m), i * 16));
+    this.M = new Float32Array(this.nb * 12); this.ix = Object.fromEntries(fit.names.map((n, i) => [LONG[n] || n, i])); this.hip = this.ix.hips; this.update();
+    // Торс: радиусы тела и «натянутые» радиусы ткани (выпуклая оболочка: ткань не затекает между грудей и в ложбинку спины).
+    const T = fit.torso, rows = this.rows = T.y.length; this.ty = Float32Array.from(T.y); this.cx = Float32Array.from(T.cx); this.cz = Float32Array.from(T.cz); this.r = Float32Array.from(T.r); this.taut = new Float32Array(rows * N);
+    for (let k = 0; k < rows; k++) this.taut.set(hullRing(this.r.subarray(k * N, k * N + N)), k * N);
+    this.bridge();
+    this.bi = Uint8Array.from(fit.skin.torso.b); this.bw = Float32Array.from(fit.skin.torso.w, (v) => v / 255);
+    this.arms = {}; for (const s of ['L', 'R']) { const a = fit['arm' + s], k = fit.skin['arm' + s]; this.arms[s] = { n: a.s.length, len: a.s[a.s.length - 1], s: Float32Array.from(a.s), p: Float32Array.from(a.p), t: Float32Array.from(a.t), x: Float32Array.from(a.x), z: Float32Array.from(a.z), r: Float32Array.from(a.r), b: Uint8Array.from(k.b), w: Float32Array.from(k.w, (v) => v / 255) }; }
+    this.waistR = this.radius(this.L.waist, .25); this.acc = new Float32Array(this.nb); this.hit = new Int32Array(32); this.hits = 0; this.legCaps();
+  }
+
+  /** Под грудью ткань перекидывается мостиком к талии: вертикальная огибающая между грудью и талией. */
+  bridge() { const { rows, ty, taut, L } = this, a = ty.findIndex((y) => y >= L.waist + .015), b = ty.findIndex((y) => y >= L.bust + .01); if (a < 0 || b <= a + 1) return; for (let c = 0; c < N; c++) for (let k = a + 1; k < b; k++) { let env = taut[k * N + c]; for (let i = a; i < k; i++) for (let j = b; j > k; j--) { const t = (ty[k] - ty[i]) / (ty[j] - ty[i]), v = lerp(taut[i * N + c], taut[j * N + c], t); if (v > env) env = v; } this.tautTmp = this.tautTmp || taut.slice(); this.tautTmp[k * N + c] = lerp(taut[k * N + c], env, .55); } if (this.tautTmp) { taut.set(this.tautTmp); this.tautTmp = null; } void rows; }
+
+  /** Матрицы «точка покоя → мир» всех костей; звать раз в кадр после heroine.update. */
+  update() {
+    const { nodes, inv, M, nb } = this; for (let i = 0; i < nb; i++) { const nd = nodes[i], o = i * 12, k = i * 16; if (!nd) { if (!this.seeded) { M[o] = M[o + 4] = M[o + 8] = 1; } continue; } const m = nd.matrixWorld.elements; for (let c = 0; c < 4; c++) { const x = inv[k + c * 4], y = inv[k + c * 4 + 1], z = inv[k + c * 4 + 2], w = c === 3 ? 1 : 0; M[o + c * 3] = m[0] * x + m[4] * y + m[8] * z + m[12] * w; M[o + c * 3 + 1] = m[1] * x + m[5] * y + m[9] * z + m[13] * w; M[o + c * 3 + 2] = m[2] * x + m[6] * y + m[10] * z + m[14] * w; } } this.seeded = true;
+  }
+  /** Кадр кости (12 чисел, столбцы + сдвиг) без масштаба — для опоры физики. */
+  frame(i, out) { const M = this.M, o = i * 12; for (let c = 0; c < 3; c++) { const a = M[o + c * 3], b = M[o + c * 3 + 1], d = M[o + c * 3 + 2], l = 1 / Math.sqrt(a * a + b * b + d * d); out[c * 3] = a * l; out[c * 3 + 1] = b * l; out[c * 3 + 2] = d * l; } out[9] = M[o + 9]; out[10] = M[o + 10]; out[11] = M[o + 11]; return out; }
+
+  row(y) { const { ty, rows } = this; let a = 0, b = rows - 1; if (y <= ty[0]) return 0; if (y >= ty[b]) return rows - 1.0001; while (b - a > 1) { const m = (a + b) >> 1; if (ty[m] <= y) a = m; else b = m; } return a + (y - ty[a]) / (ty[b] - ty[a]); }
+  /** Радиус поверхности на высоте y и угле u: taut — натянутая ткань, иначе кожа. */
+  radius(y, u, taut = false) { const R = taut ? this.taut : this.r, f = this.row(y), k = f | 0, t = f - k, g = (u - Math.floor(u)) * N, c = g | 0, s = g - c, c1 = (c + 1) % N, q = Math.min(this.rows - 1, k + 1); return lerp(lerp(R[k * N + c], R[k * N + c1], s), lerp(R[q * N + c], R[q * N + c1], s), t); }
+  axis(y, o) { const f = this.row(y), k = f | 0, t = f - k, q = Math.min(this.rows - 1, k + 1); o[0] = lerp(this.cx[k], this.cx[q], t); o[1] = lerp(this.cz[k], this.cz[q], t); return o; }
+  /** Веса в ячейке торса (y, u) → пишет 4 кости и веса в I, W со сдвигом o. Без выделения памяти: зовётся тысячи раз под пальцем. */
+weights(y, u, I, W, o) { this.mixTorso(y, u, 1); this.top4(I, W, o); }
+  mixTorso(y, u, m) { const f = this.row(y), k = f | 0, t = f - k, g = (u - Math.floor(u)) * N, c = g | 0, s = g - c, c1 = (c + 1) % N, q = Math.min(this.rows - 1, k + 1), { bi, bw } = this; this.mix(bi, bw, k * N + c, m * (1 - s) * (1 - t)); this.mix(bi, bw, k * N + c1, m * s * (1 - t)); this.mix(bi, bw, q * N + c, m * (1 - s) * t); this.mix(bi, bw, q * N + c1, m * s * t); }
+  mix(bi, bw, cell, k) { const A = this.acc, L = this.hit; for (let j = cell * 4, e = j + 4; j < e; j++) { const w = bw[j] * k; if (w > 0) { const b = bi[j]; if (A[b] === 0) L[this.hits++] = b; A[b] += w; } } }
+  top4(I, W, o) { const A = this.acc, L = this.hit, n = this.hits; let sum = 0; for (let j = 0; j < 4; j++) { let best = -1, bw = 0; for (let i = 0; i < n; i++) if (A[L[i]] > bw) { bw = A[L[i]]; best = L[i]; } I[o + j] = best < 0 ? 0 : best; W[o + j] = bw; sum += bw; if (best >= 0) A[best] = 0; } for (let i = 0; i < n; i++) A[L[i]] = 0; this.hits = 0; const k = sum > 0 ? 1 / sum : 1; for (let j = 0; j < 4; j++) W[o + j] *= k; }
+
+  /**
+   * Пройма: линия, по которой кожа руки выходит из натянутого лифа; по ней пришивается рукав. Снимается один раз с сетки героини,
+   * у каждой плечи свои. Углы: 0 вперёд, .25 вверх, .5 назад, .75 подмышка. Без сетки (тесты, заглушки) — овал по кольцу руки.
+   */
+  armhole(side) {
+    const H = this.holes || (this.holes = {}); if (H[side]) return H[side];
+    const L = this.L, sg = side === 'L' ? 1 : -1, P = [0, 0, 0], Q = [0, 0, 0], aw = [0, 0], y = new Float32Array(HOLE.n), z = new Float32Array(HOLE.n); this.armPoint(side, 0, 0, P, Q); const zf = P[2]; this.armPoint(side, 0, .5, P, Q);
+    const yT = L.shoulder, yB = L.arm - .012, yc = (yT + yB) / 2, hy = (yT - yB) / 2, zc = (zf + P[2]) / 2, hz = (zf - P[2]) / 2, R = new Float32Array(HOLE.n), pos = this.skinRest();
+    if (pos) {
+      const { p, idx } = pos, e = new Float32Array(p.length / 3).fill(9); for (let i = 0; i < e.length; i++) { const x = p[i * 3], h = p[i * 3 + 1]; if (x * sg < .06 || x * sg > .28 || h < yB - .05 || h > L.neck + .02) continue; this.axis(h, aw); const a = x - aw[0], b = p[i * 3 + 2] - aw[1]; e[i] = Math.hypot(a, b) - this.radius(h, Math.atan2(a, b) / TAU, true) - HOLE.hug; }
+      for (let t = 0; t < idx.length; t += 3) for (let k = 0; k < 3; k++) { const i = idx[t + k], j = idx[t + (k + 1) % 3], a = e[i], b = e[j]; if (a > 8 || b > 8 || a < 0 === b < 0) continue; const f = a / (a - b), v = (lerp(p[i * 3 + 1], p[j * 3 + 1], f) - yc) / hy, u = (lerp(p[i * 3 + 2], p[j * 3 + 2], f) - zc) / hz, q = Math.hypot(u, v); if (q > 1.8) continue; const c = Math.round((Math.atan2(v, u) / TAU + 1) * HOLE.n) % HOLE.n; if (q > R[c]) R[c] = q; }
+    }
+    let got = 0; for (const v of R) if (v > 0) got++; if (got < HOLE.n * .6) for (let c = 0; c < HOLE.n; c++) R[c] = HOLE.fallback[Math.sin(c / HOLE.n * TAU) < -.3 ? 1 : 0];
+    for (let c = 0; c < HOLE.n; c++) if (!R[c]) { let a = 1, b = 1; while (!R[(c - a + HOLE.n) % HOLE.n]) a++; while (!R[(c + b) % HOLE.n]) b++; R[c] = -lerp(Math.abs(R[(c - a + HOLE.n) % HOLE.n]), R[(c + b) % HOLE.n], a / (a + b)); }
+    for (let k = 0; k < HOLE.soft; k++) { const o = R.map(Math.abs); for (let c = 0; c < HOLE.n; c++) R[c] = (o[(c + HOLE.n - 1) % HOLE.n] + 2 * o[c] + o[(c + 1) % HOLE.n]) / 4; }
+    for (let c = 0; c < HOLE.n; c++) { const a = c / HOLE.n * TAU, ry = Math.sin(a) * R[c] * hy, rz = Math.cos(a) * R[c] * hz, l = Math.hypot(ry, rz) || 1; y[c] = yc + ry * (1 + HOLE.pad / l); z[c] = zc + rz * (1 + HOLE.pad / l); }
+    return H[side] = { n: HOLE.n, y, z };
+  }
+  /** Вершины сетки героини в позе покоя fit.json (метры) и треугольники; нет сетки — null. */
+  skinRest() {
+    if (this.rest !== undefined) return this.rest; const mesh = this.heroine && this.heroine.mesh, g = mesh && mesh.geometry, at = g && g.attributes; if (!at || !at.position || !at.skinIndex || !at.skinWeight || !g.index || this.partial) return this.rest = null;
+    const { names, rest } = this.fit, bones = mesh.skeleton.bones, bi = mesh.skeleton.boneInverses, bind = mesh.bindMatrix.elements, clean = (s) => String(s || '').replace(/^.*?mixamorig\d*[:_]?/i, '').replace(/^.*:/, ''), mul = (a, b) => { const o = new Float64Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; };
+    const J = bones.map((b, i) => { const k = names.indexOf(clean(b.name)); return k < 0 ? null : mul(mul(rest[k], bi[i].elements), bind); }), n = at.position.count, p = new Float32Array(n * 3), A = at.position, I = at.skinIndex, W = at.skinWeight, get = ['getX', 'getY', 'getZ', 'getW'];
+    for (let i = 0; i < n; i++) { const x = A.getX(i), y = A.getY(i), z = A.getZ(i); let a = 0, b = 0, c = 0, s = 0; for (const f of get) { const w = W[f](i), m = w > 0 && J[I[f](i)]; if (!m) continue; a += w * (m[0] * x + m[4] * y + m[8] * z + m[12]); b += w * (m[1] * x + m[5] * y + m[9] * z + m[13]); c += w * (m[2] * x + m[6] * y + m[10] * z + m[14]); s += w; } if (s > 0) { p[i * 3] = a / s; p[i * 3 + 1] = b / s; p[i * 3 + 2] = c / s; } }
+    return this.rest = { p, idx: g.index.array };
+  }
+
+  /** Точка на руке: s — путь от плеча (м), a — угол (0 вперёд, .25 наружу). Пишет p[3] на коже, n[3] — наружу; возвращает радиус. */
+  armPoint(side, s, a, p, n) { const A = this.arms[side], f = clamp(s / A.len) * (A.n - 1), k = Math.min(A.n - 2, f | 0), t = f - k, g = (a - Math.floor(a)) * N, c = g | 0, e = g - c, c1 = (c + 1) % N, r = lerp(lerp(A.r[k * N + c], A.r[k * N + c1], e), lerp(A.r[(k + 1) * N + c], A.r[(k + 1) * N + c1], e), t), sx = Math.sin(a * TAU), sz = Math.cos(a * TAU), over = s < 0 ? s : 0; for (let d = 0; d < 3; d++) { const x = lerp(A.x[k * 3 + d], A.x[k * 3 + 3 + d], t), z = lerp(A.z[k * 3 + d], A.z[k * 3 + 3 + d], t); n[d] = x * sx + z * sz; p[d] = lerp(A.p[k * 3 + d], A.p[k * 3 + 3 + d], t) + n[d] * r + A.t[d] * over; } return r; }
+  /** Веса на руке; body > 0 — доля лифа в точке (y, u): у проймы рукав едет за обоими. */
+  armWeights(side, s, a, I, W, o, body = 0, y = 0, u = 0) { const A = this.arms[side], f = clamp(s / A.len) * (A.n - 1), k = Math.min(A.n - 2, f | 0), t = f - k, c = Math.round((a - Math.floor(a)) * N) % N, m = 1 - body; if (m > 0) { this.mix(A.b, A.w, k * N + c, m * (1 - t)); this.mix(A.b, A.w, (k + 1) * N + c, m * t); } if (body > 0) this.mixTorso(y, u, body); this.top4(I, W, o); }
+
+  /** Ноги из fit: кольцо на каждые 2–3 см — центр, полуширина наружу, полуглубина и кость. Нет колец — трубы по костям. */
+  legCaps() {
+    const lg = this.fit.legs, B = this.fit.bones, L = this.L; this.legRing = {}; for (const s of ['L', 'R']) {
+      const sg = s === 'L' ? 1 : -1, y = [], x = [], z = [], r = [], d = [], K = B['shin' + s][1], H = B['thigh' + s], S = B['shin' + s], F = B['foot' + s], top = L.crotch + .16;
+      if (lg && lg[s] && lg[s].r) { const g = lg[s], at = (k, c) => { let a = 0; for (let i = -4; i <= 4; i++) a += g.r[k * N + (c + i + N) % N] * Math.cos(i / N * TAU); return a / 8.79; }; for (let k = 0; k < g.y.length; k++) { const f = at(k, 0), q = at(k, 32); y.push(g.y[k]); x.push(g.cx[k]); z.push(g.cz[k] + (f - q) / 2); r.push(at(k, sg > 0 ? 16 : 48)); d.push((f + q) / 2); } if (y[1] > y[0]) for (const q of [y, x, z, r, d]) q.reverse(); }
+      else for (let k = 0; k <= 20; k++) { const h = lerp(H[1], F[1] + .02, k / 20), up = h > K, a = up ? H : S, b = up ? S : F, t = (a[1] - h) / (a[1] - b[1]), q = up ? lerp(.080, .050, t) : lerp(.050, .034, t) + .01 * Math.sin(Math.PI * t); y.push(h); x.push(lerp(a[0], b[0], t)); z.push(lerp(a[2], b[2], t)); r.push(q); d.push(q * 1.08); }
+      y.unshift(top); x.unshift(x[0]); z.unshift(z[0]); r.unshift(r[0]); d.unshift(d[0]);                                               // продолжить бедро до таза
+      const n = y.length; this.legRing[s] = { n, y: Float32Array.from(y), x: Float32Array.from(x), z: Float32Array.from(z), r: Float32Array.from(r), d: Float32Array.from(d), w: Float32Array.from(y, (h) => smooth(K - .05, K + .05, h)), p: new Float32Array(n * 5) };
+    }
+    this.legRest = new Float32Array(LEG_LEVELS * 8); this.legRestTop = L.crotch + .10; const M = this.M, I = new Float32Array(this.nb * 12); for (let i = 0; i < this.nb; i++) I[i * 12] = I[i * 12 + 4] = I[i * 12 + 8] = 1; this.M = I; this.legTrim = new Float32Array(LEG_LEVELS); this.legTable(this.legRest, this.legRestTop, null);
+    // над пахом труба бедра не должна быть толще самого тела: лишнее срезаем, иначе ткань на бёдрах распирает
+    const o = [0, 0]; for (let l = 0; l < LEG_LEVELS; l++) { const y = l / (LEG_LEVELS - 1) * this.legRestTop; if (y < L.crotch - .02) continue; this.axis(y, o); let m = 0; for (let i = 0; i < 32; i++) m = Math.max(m, this.legHull(y, i / 32, o[1]) + .004 - this.radius(Math.max(y, L.crotch + .02), i / 32, true)); this.legTrim[l] = Math.min(.05, m); } this.legTable(this.legRest, this.legRestTop, null); this.M = M;
+  }
+
+  /**
+   * Таблица ног по высоте в системе таза (m — его кадр; null — поза покоя): xl zl rl | xr zr rr | w — сплющивание вдоль z.
+   * Кольца ног едут за костями бедра и голени; наклонённая нога режется плоскостью пола шире — это учтено в глубине.
+   */
+  legTable(out, top, m) {
+    const { M, ix, nodes, fit } = this, fb = fit.bones;
+    for (let side = 0; side < 2; side++) {
+      const s = side ? 'R' : 'L', G = this.legRing[s], P = G.p, o = side * 3, th = ix['thigh' + s] * 12, sh = ix['shin' + s] * 12, loc = (x, y, z, i) => { if (m) { x -= m[9]; y -= m[10]; z -= m[11]; P[i] = m[0] * x + m[1] * y + m[2] * z; P[i + 1] = m[3] * x + m[4] * y + m[5] * z; P[i + 2] = m[6] * x + m[7] * y + m[8] * z; } else { P[i] = x; P[i + 1] = y; P[i + 2] = z; } };
+      for (let k = 0; k < G.n; k++) { const x = G.x[k], y = G.y[k], z = G.z[k], w = G.w[k], v = 1 - w, i = k * 5; loc(w * (M[th] * x + M[th + 3] * y + M[th + 6] * z + M[th + 9]) + v * (M[sh] * x + M[sh + 3] * y + M[sh + 6] * z + M[sh + 9]), w * (M[th + 1] * x + M[th + 4] * y + M[th + 7] * z + M[th + 10]) + v * (M[sh + 1] * x + M[sh + 4] * y + M[sh + 7] * z + M[sh + 10]), w * (M[th + 2] * x + M[th + 5] * y + M[th + 8] * z + M[th + 11]) + v * (M[sh + 2] * x + M[sh + 5] * y + M[sh + 8] * z + M[sh + 11]), i); P[i + 3] = G.r[k]; P[i + 4] = G.d[k]; }
+      // стопа: от лодыжки к середине подошвы, шире и длиннее голени
+      const F = m && nodes[ix['foot' + s]], T = m && nodes[ix['toe' + s]], f3 = this.f3 || (this.f3 = new Float32Array(6)), put = (nd, p0, i) => { if (nd) { const e = nd.matrixWorld.elements, x = e[12] - m[9], y = e[13] - m[10], z = e[14] - m[11]; f3[i] = m[0] * x + m[1] * y + m[2] * z; f3[i + 1] = m[3] * x + m[4] * y + m[5] * z; f3[i + 2] = m[6] * x + m[7] * y + m[8] * z; } else { f3[i] = p0[0]; f3[i + 1] = p0[1]; f3[i + 2] = p0[2]; } }; put(F, fb['foot' + s], 0); put(T, fb['toe' + s] || fb['foot' + s], 3);
+      let k = G.n - 1; for (let l = 0; l < LEG_LEVELS; l++) {
+        const y = l / (LEG_LEVELS - 1) * top, i = l * 8; while (k > 1 && P[(k - 1) * 5 + 1] < y) k--; const a = k * 5, b = a - 5, dy = P[b + 1] - P[a + 1], t = dy > 1e-4 ? clamp((y - P[a + 1]) / dy) : 0, dx = P[b] - P[a], dz = P[b + 2] - P[a + 2], tilt = Math.min(1.6, Math.sqrt(1 + (dx * dx + dz * dz) / Math.max(1e-5, dy * dy)));
+        let x = P[a] + dx * t, z = P[a + 2] + dz * t, r = P[a + 3] + (P[b + 3] - P[a + 3]) * t, d = (P[a + 4] + (P[b + 4] - P[a + 4]) * t) * tilt; if (y < f3[1]) { const q = clamp((f3[1] - y) / Math.max(.03, f3[1])); x = lerp(x, (f3[0] + f3[3]) / 2, q); z = lerp(z, (f3[2] + f3[5]) / 2, q); const e = Math.min(1, q * 2.2); r = lerp(r, .050, e); d = lerp(d, .148, e); }
+        const w = Math.min(1, r / d); out[i + o] = x; out[i + o + 1] = z; out[i + o + 2] = Math.max(.01, r - this.legTrim[l]); out[i + 6] = side ? Math.min(out[i + 6], w) : w;
+      }
+    }
+    return out;
+  }
+  /** Сгиб бедра: на шаге кожа над пахом едет за ногой вперёд и вверх. Прибавка радиуса опоры T по сторонам (спина п/л, перёд п/л), м; возвращает наибольшую. */
+  hipShift(T, out, m) {
+    const U = [.60, .40, .90, .10], lo = this.L.crotch - .15, hi = this.L.waist - .02, step = (T.y1 - T.y0) / (T.n - 1); let H = this.hipT;
+    if (!H) { const o = [0, 0], i0 = Math.max(1, Math.ceil((lo - T.y0) / step)), i1 = Math.floor((hi - T.y0) / step), n = i1 - i0 + 1; H = this.hipT = { i0, n, r: new Float32Array(n * 4), k: new Float32Array(n * 4), c: new Float32Array(n), p: new Float32Array(n * 12), I: new Int32Array(n * 16), W: new Float32Array(n * 16), d: U.map((u) => [Math.sin(u * TAU), Math.cos(u * TAU)]), a: new Float32Array(n * 2) }; for (let k = 0; k < n; k++) { const h = T.y0 + step * (i0 + k); this.axis(h, o); H.c[k] = o[1]; for (let q = 0; q < 4; q++) { const r = this.radius(h, U[q], true), j = k * 4 + q; H.r[j] = r; H.k[j] = clamp((this.radius(h, U[q] + .03, true) - this.radius(h, U[q] - .03, true)) / (.06 * TAU * r), -.8, .8); H.p[j * 3] = H.d[q][0] * r; H.p[j * 3 + 1] = h; H.p[j * 3 + 2] = o[1] + H.d[q][1] * r; this.weights(h, U[q], H.I, H.W, j * 4); } } }
+    const { M } = this, { p, I, W, d, a, r, c, k: K, n, i0 } = H; let mx = 0;
+    for (let q = 0; q < 4; q++) {
+      const dx = d[q][0], dz = d[q][1];
+      for (let k = 0; k < n; k++) { const j = k * 4 + q, x = p[j * 3], y = p[j * 3 + 1], z = p[j * 3 + 2]; let X = 0, Y = 0, Z = 0; for (let b = 0; b < 4; b++) { const w = W[j * 4 + b]; if (w === 0) break; const o = I[j * 4 + b] * 12; X += w * (M[o] * x + M[o + 3] * y + M[o + 6] * z + M[o + 9]); Y += w * (M[o + 1] * x + M[o + 4] * y + M[o + 7] * z + M[o + 10]); Z += w * (M[o + 2] * x + M[o + 5] * y + M[o + 8] * z + M[o + 11]); } X -= m[9]; Y -= m[10]; Z -= m[11]; const lx = m[0] * X + m[1] * Y + m[2] * Z, lz = m[6] * X + m[7] * Y + m[8] * Z; a[k * 2] = lx * dx + lz * dz - ((lx - x) * dz - (lz - z) * dx) * K[j]; a[k * 2 + 1] = m[3] * X + m[4] * Y + m[5] * Z; }
+      // кожа поднялась вместе с бедром: на высоту уровня пришла точка, которая в покое была ниже
+      let s = 0; for (let k = 0; k < n; k++) { const y = T.y0 + step * (i0 + k); while (s < n - 2 && a[s * 2 + 3] < y) s++; const y0 = a[s * 2 + 1], y1 = a[s * 2 + 3], t = clamp((y - y0) / Math.max(1e-4, y1 - y0)), v = clamp(lerp(a[s * 2], a[s * 2 + 2], t) - c[k] * dz - r[k * 4 + q], -.05, .07); out[(i0 + k) * 4 + q] = v; if (v > mx) mx = v; }
+    }
+    return mx;
+  }
+  /** Сколько ткани нужно, чтобы обойти обе ноги на высоте y (таблица T до высоты top): обхват оболочки, м. */
+  legGirth(T, top, y) { const f = clamp(y / top) * (LEG_LEVELS - 1), i = Math.min(LEG_LEVELS - 1, Math.round(f)) * 8; return 2 * Math.hypot(T[i] - T[i + 3], T[i + 1] - T[i + 4]) + Math.PI * (T[i + 2] + T[i + 5]) * .5 * (1 + 1 / Math.max(.3, T[i + 6])); }
+  /** Оболочка обеих ног в покое: расстояние от оси (0, z0) до края по углу u — целевая форма узкой юбки не уже настоящих ног. */
+  legHull(y, u, z0 = 0) {
+    const T = this.legRest, f = clamp(y / this.legRestTop) * (LEG_LEVELS - 1), k = Math.min(LEG_LEVELS - 2, f | 0), t = f - k, i = k * 8, j = i + 8, w = lerp(T[i + 6], T[j + 6], t), c = (lerp(T[i], T[j], t) - lerp(T[i + 3], T[j + 3], t)) / 2, z = ((lerp(T[i + 1], T[j + 1], t) + lerp(T[i + 4], T[j + 4], t)) / 2 - z0) * w, r = (lerp(T[i + 2], T[j + 2], t) + lerp(T[i + 5], T[j + 5], t)) / 2, a = u * TAU, sx = Math.abs(Math.sin(a)), cz = Math.cos(a) * w;
+    if (Math.abs(cz) > 1e-4) { const h = (z * Math.sign(cz) + r) / Math.abs(cz); if (h > 0 && h * sx <= c) return h; }       // плоский бок между ногами
+    const q = sx * sx + cz * cz, b = c * sx + z * cz, e = b * b - q * (c * c + z * z - r * r); return (b + Math.sqrt(Math.max(0, e))) / q;
+  }
+}
+
+/** Точки покоя → мир по весам костей: rest и out — n*3, I и W — n*4, M — матрицы костей (12 чисел). */
+export function skinPoints(rest, I, W, M, out, n) {
+  for (let k = 0; k < n; k++) { const i = k * 3, j = k * 4, x = rest[i], y = rest[i + 1], z = rest[i + 2]; let X = 0, Y = 0, Z = 0; for (let b = 0; b < 4; b++) { const w = W[j + b]; if (w === 0) break; const o = I[j + b] * 12; X += w * (M[o] * x + M[o + 3] * y + M[o + 6] * z + M[o + 9]); Y += w * (M[o + 1] * x + M[o + 4] * y + M[o + 7] * z + M[o + 10]); Z += w * (M[o + 2] * x + M[o + 5] * y + M[o + 8] * z + M[o + 11]); } out[i] = X; out[i + 1] = Y; out[i + 2] = Z; }
+}
+
+/** Радиальная функция выпуклой оболочки кольца; чуть сглажена. */
+function hullRing(r) {
+  const p = Array.from(r, (v, i) => [Math.sin(i / N * TAU) * v, Math.cos(i / N * TAU) * v]), idx = p.map((_, i) => i).sort((a, b) => p[a][0] - p[b][0] || p[a][1] - p[b][1]), cr = (o, a, b) => (p[a][0] - p[o][0]) * (p[b][1] - p[o][1]) - (p[a][1] - p[o][1]) * (p[b][0] - p[o][0]);
+  const half = (l) => { const h = []; for (const q of l) { while (h.length > 1 && cr(h[h.length - 2], h[h.length - 1], q) <= 0) h.pop(); h.push(q); } h.pop(); return h; }, h = half(idx).concat(half(idx.slice().reverse())), out = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const sx = Math.sin(i / N * TAU), sz = Math.cos(i / N * TAU); let best = r[i]; for (let k = 0; k < h.length; k++) { const a = p[h[k]], b = p[h[(k + 1) % h.length]], ex = b[0] - a[0], ez = b[1] - a[1], det = ex * sz - ez * sx; if (Math.abs(det) < 1e-9) continue; const t = (a[1] * sx - a[0] * sz) / det, q = (a[0] + ex * t) * sx + (a[1] + ez * t) * sz; if (t >= -1e-6 && t <= 1 + 1e-6 && q > best) best = q; } out[i] = best; }
+  const s = out.slice(); for (let i = 0; i < N; i++) out[i] = Math.max(r[i], (s[(i + 63) % N] + 2 * s[i] + s[(i + 1) % N]) / 4); return out;
+}

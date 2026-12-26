@@ -1,0 +1,228 @@
+// cloth.js — физика ткани: XPBD-сетка вокруг тела (юбка, распашной слой) и опора под ней. Чистый JS без three.
+//
+// Сетка nu × nv: столбцы — нить основы вниз, строка 0 приколота к талии. Топология постоянна, форма меняется длинами покоя.
+// Кадр делится на такты ~1/120 с (силы: воздух, память формы, тяжесть) по два подшага (связи, столкновения).
+// Связи обходятся «через одну» (чёт-нечёт): соседние не делят точку, поэтому процессор считает их внахлёст — втрое быстрее цепочки.
+// Растяжение без корня: (d² − L²)/(d² + L²) ≈ 1 − L/d — точно у длины покоя и ограничено вдали от неё, поэтому не взрывается.
+// Порядок в подшаге: изгиб → сдвиг → основа → уток → привязи → тело: последними стоят те, что важнее глазу.
+import { TAU } from './util.js';
+
+export const CLOTH = {
+  tick: 1 / 120, subs: 2, maxTicks: 6,   // такт, подшагов в такте, больше тактов в кадре не считаем (0,05 с)
+  g: 9.81,
+  air: .72,                  // ½·ρ·Cd воздуха, кг/м³: делится на массу ткани — шифон парит, бархат падает
+  squeeze: .22,              // сопротивление сжатию против растяжения: ткань мнётся, а не распирается
+  order: .14,                // складка не выворачивается: соседние нити идут вокруг тела по порядку, не ближе этой доли шага ткани
+  tether: 1.004,             // насколько нить основы может вытянуться от талии
+  hoop: 1.01, hoopMax: .03,  // насколько строка может растянуться по окружности; больше этой доли за подшаг не стягиваем
+  floorY: .005, floorGrip: .30,          // высота ткани над полом, трение шлейфа за подшаг
+  grip: .19, legGrip: .12,   // трение: о тело — за такт, о ноги — за подшаг; относительно самого тела
+  skin: .004,                // слой ткани над ногой, м
+  vmax: 14,                  // м/с: предохранитель от рывков
+  farMax: 2.2,               // м: дальше от талии точка не бывает — вернуть
+};
+
+const RY = 48;               // уровней в таблице опоры
+export const LEG_LEVELS = 40;
+
+/** Опора: тело и подъюбник по высоте в системе таза, радиус — ряд cos kθ. Обновляет Skirt, читает Cloth. */
+export class Support {
+  constructor() {
+    this.y0 = 0; this.y1 = 1.1; this.n = RY; this.f = new Float32Array(RY * 6); this.cz = new Float32Array(RY); this.rm = new Float32Array(RY); this.sl = new Float32Array(RY); this.k = new Float32Array(RY).fill(1);   // радиус = Σ f[q]·cos qθ, центр по z, наибольший радиус (быстрый отсев), наклон стенки, жёсткость
+    this.m0 = new Float32Array(12); this.m1 = new Float32Array(12); this.m = new Float32Array(12); this.d = new Float32Array(12);   // кадр таза: [xx xy xz | yx yy yz | zx zy zz | tx ty tz] — столбцы
+    this.m0.set([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]); this.m1.set(this.m0); this.m.set(this.m0);
+    this.sway = new Float32Array(4);                       // качание колокола: сдвиг подола x, z и скорость
+    this.legs0 = new Float32Array(LEG_LEVELS * 8); this.legs1 = new Float32Array(LEG_LEVELS * 8); this.legs = new Float32Array(LEG_LEVELS * 8);   // по высоте в системе таза: xl zl rl | xr zr rr | сплющивание z | —
+    this.hb0 = new Float32Array(RY * 4); this.hb1 = new Float32Array(RY * 4); this.hb = new Float32Array(RY * 4); this.hbMax = 0;   // сгиб бедра: прибавка радиуса по четырём сторонам (спина п/л, перёд п/л)
+    this.legTop = .9; this.legsOn = true;
+  }
+  /** Положение тела в доле t кадра: таз и ноги едут плавно, а не прыгают раз в кадр. */
+  at(t, dt) {
+    const { m0, m1, m, d } = this; for (let i = 0; i < 12; i++) { const v = m0[i] + (m1[i] - m0[i]) * t; d[i] = (m1[i] - m0[i]) * dt; m[i] = v; }
+    if (this.legsOn) { const a = this.legs0, b = this.legs1, o = this.legs; for (let i = 0; i < o.length; i++) o[i] = a[i] + (b[i] - a[i]) * t; }
+    if (this.hbMax > 0) { const a = this.hb0, b = this.hb1, o = this.hb; for (let i = 0; i < o.length; i++) o[i] = a[i] + (b[i] - a[i]) * t; }
+  }
+}
+
+export class Cloth {
+  constructor(nu, nv, { closed = true } = {}) {
+    const n = nu * nv; this.nu = nu; this.nv = nv; this.n = n; this.closed = closed;
+    this.p = new Float32Array(n * 3); this.q = new Float32Array(n * 3); this.v = new Float32Array(n * 3);   // точка, точка в начале подшага, скорость
+    this.pin0 = new Float32Array(nu * 3); this.pin1 = new Float32Array(nu * 3);                              // талия в начале и конце кадра
+    this.goal = new Float32Array(n * 3);                                                                     // память формы: цель в мире
+    // квадраты длин покоя: уток, основа, две диагонали, изгиб через одну; привязь — путь от талии
+    this.lu = new Float32Array(n); this.lv = new Float32Array(n); this.l1 = new Float32Array(n); this.l2 = new Float32Array(n); this.bu = new Float32Array(n); this.bv = new Float32Array(n); this.lo = new Float32Array(n); this.th = new Float32Array(n); this.girth = new Float32Array(nv);
+    this.nrm = new Float32Array(n * 3);
+    this.gu = new Float32Array(nu * 2); this.gv = new Float32Array(nv * 2);                                  // сквозняк по столбцам и строкам
+    this.k = { stretch: .95, warp: 1, shear: .16, bendU: .05, bendV: .03, drive: 40, driveTop: .5, air: 4, damp: .3, gust: .12, squeeze: CLOTH.squeeze, layer: 0 };
+    this.wind = new Float32Array(3); this.gust = 0; this.swirl = 0;   // ветер и его порывы, м/с; закрутка воздуха вместе с фигурой, рад/с
+    this.support = null; this.under = null;                // опора и нижний слой (другая Cloth)
+    this.twist = new Float32Array(nv);                     // отставание строки от тела по углу
+    this.hold = new Float32Array(nv).fill(40);              // сила памяти формы по строкам, 1/с²: там, где ткань по фигуре, — крепко
+    this.floor = null;                                     // своя высота пола у точки (складки шлейфа лежат рябью)
+    this.give = new Float32Array(nv).fill(1);              // насколько строка поддалась шагу: множитель квадрата длины утка
+    this.spin = new Float32Array(nv);                      // угловое ускорение строки, рад/с²: не даёт юбке намотаться на ноги
+    this.time = 0; this.speed = 0;                         // средняя скорость относительно тела — для шороха
+  }
+
+  /** Длины покоя из целевой формы (любая система координат). slack — запас ширины (сколотое сидит свободнее), warpK — усадка нити вниз под вес ткани. */
+  setRest(t, slack = 1, warpK = 1) {
+    const { nu, nv, lu, lv, l1, l2, bu, bv, lo, th, girth, closed } = this, s2 = slack * slack, w2 = warpK * warpK;
+    const d2 = (i, j) => { const x = t[i * 3] - t[j * 3], y = t[i * 3 + 1] - t[j * 3 + 1], z = t[i * 3 + 2] - t[j * 3 + 2]; return x * x + y * y + z * z; };
+    for (let r = 0; r < nv; r++) {
+      const b = r * nu; let g = 0;
+      for (let c = 0; c < nu; c++) {
+        const i = b + c, e = b + (c + 1) % nu, e2 = b + (c + 2) % nu, wrap = closed || c < nu - 1;
+        lu[i] = wrap ? Math.max(1e-7, d2(i, e) * s2) : 1e-7; bu[i] = closed || c < nu - 2 ? Math.max(1e-7, d2(i, e2) * s2) : 1e-7; if (wrap) { const l = Math.sqrt(lu[i]); g += l; lo[i] = l * CLOTH.order; }
+        if (r < nv - 1) { lv[i] = Math.max(1e-7, d2(i, i + nu) * w2); l1[i] = wrap ? Math.max(1e-7, d2(i, e + nu)) : 1e-7; l2[i] = wrap ? Math.max(1e-7, d2(e, i + nu)) : 1e-7; }
+        if (r < nv - 2) bv[i] = Math.max(1e-7, d2(i, i + nu * 2) * w2);
+        th[i] = r ? th[i - nu] + Math.sqrt(lv[i - nu]) : 0;
+      }
+      girth[r] = g;
+    }
+  }
+
+  /** Поставить ткань точно в цель и погасить скорость. */
+  reset(world) { this.p.set(world); this.q.set(world); this.v.fill(0); const m = this.nu * 3; for (let i = 0; i < m; i++) this.pin0[i] = this.pin1[i] = world[i]; }
+
+  /** Перенести ткань вместе с телом (после прыжка камеры или долгой паузы): p' = B·A⁻¹·p, скорости гасим. */
+  carry(a, b) {
+    const { p, v, q, n, pin0 } = this, mv = (o, i) => { const x = o[i] - a[9], y = o[i + 1] - a[10], z = o[i + 2] - a[11], lx = a[0] * x + a[1] * y + a[2] * z, ly = a[3] * x + a[4] * y + a[5] * z, lz = a[6] * x + a[7] * y + a[8] * z; o[i] = b[0] * lx + b[3] * ly + b[6] * lz + b[9]; o[i + 1] = b[1] * lx + b[4] * ly + b[7] * lz + b[10]; o[i + 2] = b[2] * lx + b[5] * ly + b[8] * lz + b[11]; };
+    for (let i = 0; i < n * 3; i += 3) mv(p, i); for (let i = 0; i < pin0.length; i += 3) mv(pin0, i); q.set(p); v.fill(0);
+  }
+
+  /** Кадр длиной dt: такты с силами, внутри — подшаги. */
+  step(dt, now = 0) {
+    const S = this.support, ticks = Math.min(CLOTH.maxTicks, Math.max(1, Math.round(dt / CLOTH.tick))), H = Math.min(dt, CLOTH.maxTicks * CLOTH.tick) / ticks, subs = CLOTH.subs, h = H / subs, N = ticks * subs; if (!(H > 1e-5)) return;
+    let k = 0; for (let t = 0; t < ticks; t++) { this.time += H; this.breeze(this.time); this.forces(H); for (let s = 0; s < subs; s++) { k++; if (S) S.at(k / N, 1 / N); this.sub(h, k / N, s & 1, s === subs - 1); } }
+    this.pin0.set(this.pin1);
+  }
+
+  /** Лёгкий сквозняк: бегущие волны по столбцам и строкам — ткань никогда не стоит мёртво. */
+  breeze(t) { const { gu, gv, nu, nv } = this; for (let c = 0; c < nu; c++) { const a = c / nu * TAU; gu[c * 2] = Math.sin(a * 2 + t * 1.3) * .6 + Math.sin(a * 5 - t * 2.1 + 1.7) * .4; gu[c * 2 + 1] = Math.cos(a * 3 - t * 1.7) * .6 + Math.sin(a * 4 + t * 2.6) * .4; } for (let r = 0; r < nv; r++) { const f = r / (nv - 1); gv[r * 2] = Math.sin(t * .9 - f * 3.1) * f; gv[r * 2 + 1] = Math.cos(t * .73 - f * 2.6 + 2) * f; } }
+
+  /** Силы такта: тяжесть, давление воздуха по нормали (сразу и сопротивление, и подъёмная сила), память формы. */
+  forces(H) {
+    const { p, v, goal, nu, nv, gu, gv, nrm, closed, hold } = this, K = this.k, S = this.support, m = S ? S.m : null, wx = this.wind[0], wy = this.wind[1], wz = this.wind[2], gust = (K.gust || 0) + this.gust, air = K.air, sw = this.swirl, ox = m ? m[9] : 0, oz = m ? m[11] : 0;
+    const G = CLOTH.g * H, dm = Math.max(0, 1 - K.damp * H), vm2 = CLOTH.vmax * CLOTH.vmax, row = nu * 3; let sp = 0;
+    for (let r = 1; r < nv; r++) {
+      const b = r * row, up = -row, dn = r < nv - 1 ? row : 0, g0 = gv[r * 2] * gust, g1 = gv[r * 2 + 1] * gust, f = r / (nv - 1), drv = hold[r] * H, swr = sw * (1 - .35 * f), sr = this.spin[r] * H;
+      for (let c = 0; c < nu; c++) {
+        const i = b + c * 3, e = c < nu - 1 ? i + 3 : closed ? b : i, w = c > 0 ? i - 3 : closed ? b + row - 3 : i, s = i + dn, u = i + up;
+        const ax = p[e] - p[w], ay = p[e + 1] - p[w + 1], az = p[e + 2] - p[w + 2], bx = p[s] - p[u], by = p[s + 1] - p[u + 1], bz = p[s + 2] - p[u + 2];
+        let nx = by * az - bz * ay, ny = bz * ax - bx * az, nz = bx * ay - by * ax; const l = 1 / Math.sqrt(nx * nx + ny * ny + nz * nz + 1e-12); nx *= l; ny *= l; nz *= l; nrm[i] = nx; nrm[i + 1] = ny; nrm[i + 2] = nz;
+        let vx = v[i] * dm, vy = v[i + 1] * dm - G, vz = v[i + 2] * dm;
+        // воздух: ветер, сквозняк и вихрь, который юбка тащит за собой
+        const rx = vx - wx - g0 - gu[c * 2] * gust - swr * (p[i + 2] - oz), ry = vy - wy, rz = vz - wz - g1 - gu[c * 2 + 1] * gust + swr * (p[i] - ox), vn = rx * nx + ry * ny + rz * nz, sp2 = Math.sqrt(rx * rx + ry * ry + rz * rz), a = air * sp2 * H, k = vn * a / (1 + a);
+        vx -= nx * k; vy -= ny * k; vz -= nz * k;
+        vx += (goal[i] - p[i]) * drv + sr * (p[i + 2] - oz); vy += (goal[i + 1] - p[i + 1]) * drv; vz += (goal[i + 2] - p[i + 2]) * drv - sr * (p[i] - ox);
+        const q2 = vx * vx + vy * vy + vz * vz; if (q2 > vm2) { const z = CLOTH.vmax / Math.sqrt(q2); vx *= z; vy *= z; vz *= z; }
+        v[i] = vx; v[i + 1] = vy; v[i + 2] = vz; sp += rx * rx + rz * rz;
+      }
+    }
+    this.speed = Math.sqrt(sp / this.n);
+  }
+
+  /** Подшаг: предсказать, стянуть связи, вытолкнуть из тела, вывести скорость. Мягкие связи (изгиб, сдвиг) идут через подшаг с двойной силой, опора — на последнем подшаге такта. */
+  sub(h, t, odd, last) {
+    const { p, q, v, nu, nv, n } = this, K = this.k, row = nu * 3, end = n * 3;
+    { const a = this.pin0, b = this.pin1; for (let i = 0; i < row; i++) { q[i] = p[i]; p[i] = a[i] + (b[i] - a[i]) * t; } }
+    for (let i = row; i < end; i++) { const x = p[i]; q[i] = x; p[i] = x + v[i] * h; }
+    if (odd) { this.bendU(K.bendU); this.shear(K.shear); } else this.bendV(K.bendV);
+    this.warp(K.warp * .5, K.warp * CLOTH.squeeze); this.weft(K.stretch * .5, K.stretch * K.squeeze * .5);
+    this.orderly(); this.limits(); this.collide(last);
+    const iv = 1 / h; for (let i = row; i < end; i++) v[i] = (p[i] - q[i]) * iv;
+  }
+
+  warp(ks, kc) {
+    const { p, lv, nu, nv } = this, row = nu * 3; { let k = 0; for (let i = 0; i < row; i += 3, k++) { const j = i + row, dx = p[j] - p[i], dy = p[j + 1] - p[i + 1], dz = p[j + 2] - p[i + 2], d2 = dx * dx + dy * dy + dz * dz, L = lv[k], s = d2 - L, f = s / (d2 + L) * (s > 0 ? ks : kc) * 2; p[j] -= dx * f; p[j + 1] -= dy * f; p[j + 2] -= dz * f; } }
+    for (let r = 1; r < nv - 1; r++) { let i = r * row, j = i + row; for (let k = r * nu, e = k + nu; k < e; k++, i += 3, j += 3) { const x0 = p[i], y0 = p[i + 1], z0 = p[i + 2], x1 = p[j], y1 = p[j + 1], z1 = p[j + 2], dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, d2 = dx * dx + dy * dy + dz * dz, L = lv[k], s = d2 - L, f = s / (d2 + L) * (s > 0 ? ks : kc), ax = dx * f, ay = dy * f, az = dz * f; p[i] = x0 + ax; p[i + 1] = y0 + ay; p[i + 2] = z0 + az; p[j] = x1 - ax; p[j + 1] = y1 - ay; p[j + 2] = z1 - az; } }
+  }
+  weft(ks, kc) {
+    const { p, lu, nu, nv, closed, give } = this, last = closed ? nu : nu - 1;
+    for (let r = 1; r < nv; r++) { const b = r * nu, b3 = b * 3, gv = give[r]; for (let o = 0; o < 2; o++) for (let c = o; c < last; c += 2) { const i = b3 + c * 3, j = c === nu - 1 ? b3 : i + 3, x0 = p[i], y0 = p[i + 1], z0 = p[i + 2], x1 = p[j], y1 = p[j + 1], z1 = p[j + 2], dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, d2 = dx * dx + dy * dy + dz * dz, L = lu[b + c] * gv, s = d2 - L, f = s / (d2 + L) * (s > 0 ? ks : kc), ax = dx * f, ay = dy * f, az = dz * f; p[i] = x0 + ax; p[i + 1] = y0 + ay; p[i + 2] = z0 + az; p[j] = x1 - ax; p[j + 1] = y1 - ay; p[j + 2] = z1 - az; } }
+  }
+  /** Порядок нитей вокруг тела: своих столкновений у сетки нет, без этого складка выворачивается петлёй и видна изнанка. */
+  orderly() {
+    const { p, lo, nu, nv, closed } = this, S = this.support; if (!S) return; const X = S.m[9], Z = S.m[11], last = closed ? nu : nu - 1;
+    for (let r = 1; r < nv; r++) { const b = r * nu, b3 = b * 3; for (let o = 0; o < 2; o++) for (let c = o; c < last; c += 2) { const i = b3 + c * 3, j = c === nu - 1 ? b3 : i + 3, xi = p[i], zi = p[i + 2], xj = p[j], zj = p[j + 2], cx = (xi + xj) * .5 - X, cz = (zi + zj) * .5 - Z, w = (xj - xi) * cz - (zj - zi) * cx, q = cx * cx + cz * cz, L = lo[b + c]; if (w > 0 && w * w >= L * L * q) continue; const d = 1 / Math.sqrt(q + 1e-9), k = (L - w * d) * .5 * d, tx = cz * k, tz = cx * k; p[i] = xi - tx; p[i + 2] = zi + tz; p[j] = xj + tx; p[j + 2] = zj - tz; } }
+  }
+  shear(ks) {
+    const { p, l1, l2, lu, nu, nv, closed, give } = this, row = nu * 3, last = closed ? nu : nu - 1;
+    for (let r = 0; r < nv - 1; r++) { const b = r * nu, b3 = b * 3, gv = give[r] - 1, wi = r ? ks : 0, wj = r ? ks : ks * 2;
+      for (let c = 0; c < last; c++) { const i = b3 + c * 3, j = (c === nu - 1 ? b3 : i + 3) + row, dx = p[j] - p[i], dy = p[j + 1] - p[i + 1], dz = p[j + 2] - p[i + 2], d2 = dx * dx + dy * dy + dz * dz, L = l1[b + c] + lu[b + c] * gv, f = (d2 - L) / (d2 + L), a = f * wi, e = f * wj; p[i] += dx * a; p[i + 1] += dy * a; p[i + 2] += dz * a; p[j] -= dx * e; p[j + 1] -= dy * e; p[j + 2] -= dz * e; }
+      for (let c = 0; c < last; c++) { const i = c === nu - 1 ? b3 : b3 + c * 3 + 3, j = b3 + c * 3 + row, dx = p[j] - p[i], dy = p[j + 1] - p[i + 1], dz = p[j + 2] - p[i + 2], d2 = dx * dx + dy * dy + dz * dz, L = l2[b + c] + lu[b + c] * gv, f = (d2 - L) / (d2 + L), a = f * wi, e = f * wj; p[i] += dx * a; p[i + 1] += dy * a; p[i + 2] += dz * a; p[j] -= dx * e; p[j + 1] -= dy * e; p[j + 2] -= dz * e; } }
+  }
+  bendU(ks) {                             // пары (c, c + 2): четыре прохода с шагом 4 — внутри прохода точки не повторяются
+    const { p, bu, nu, nv, closed, give } = this, last = closed ? nu : nu - 2;
+    for (let r = 1; r < nv; r++) { const b = r * nu, b3 = b * 3, gv = give[r]; for (let o = 0; o < 4; o++) for (let c = o; c < last; c += 4) { const c2 = c + 2 >= nu ? c + 2 - nu : c + 2, i = b3 + c * 3, j = b3 + c2 * 3, x0 = p[i], y0 = p[i + 1], z0 = p[i + 2], x1 = p[j], y1 = p[j + 1], z1 = p[j + 2], dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, d2 = dx * dx + dy * dy + dz * dz, L = bu[b + c] * gv, f = (d2 - L) / (d2 + L) * ks, ax = dx * f, ay = dy * f, az = dz * f; p[i] = x0 + ax; p[i + 1] = y0 + ay; p[i + 2] = z0 + az; p[j] = x1 - ax; p[j + 1] = y1 - ay; p[j + 2] = z1 - az; } }
+  }
+  bendV(ks) {
+    const { p, bv, nu, nv } = this, row = nu * 3; for (let r = 0; r < nv - 2; r++) { const wi = r ? ks : 0, wj = r ? ks : ks * 2; let i = r * row, j = i + row * 2; for (let k = r * nu, e = k + nu; k < e; k++, i += 3, j += 3) { const dx = p[j] - p[i], dy = p[j + 1] - p[i + 1], dz = p[j + 2] - p[i + 2], d2 = dx * dx + dy * dy + dz * dz, L = bv[k], f = (d2 - L) / (d2 + L), a = f * wi, b = f * wj; p[i] += dx * a; p[i + 1] += dy * a; p[i + 2] += dz * a; p[j] -= dx * b; p[j + 1] -= dy * b; p[j + 2] -= dz * b; } }
+  }
+
+  /** Дальние связи: нить не длиннее своего пути от талии, строка не шире своей ткани. Без них мелкая сетка тянется резиной. */
+  limits() {
+    const { p, th, girth, nu, nv, closed } = this, row = nu * 3, T = CLOTH.tether, Hp = CLOTH.hoop;
+    for (let r = 2; r < nv; r++) { const b = r * row; for (let c = 0, i = b, a = 0; c < nu; c++, i += 3, a += 3) { const dx = p[i] - p[a], dy = p[i + 1] - p[a + 1], dz = p[i + 2] - p[a + 2], d2 = dx * dx + dy * dy + dz * dz, L = th[r * nu + c] * T; if (d2 > L * L) { const f = 1 - L / Math.sqrt(d2); p[i] -= dx * f; p[i + 1] -= dy * f; p[i + 2] -= dz * f; } } }
+    if (!closed) return;
+    for (let r = 2; r < nv; r++) { const b = r * row; let cx = 0, cz = 0, cy = 0; for (let i = b; i < b + row; i += 3) { cx += p[i]; cy += p[i + 1]; cz += p[i + 2]; } cx /= nu; cy /= nu; cz /= nu; let P = 0; const st = 18; let x0 = p[b + row - st], y0 = p[b + row - st + 1], z0 = p[b + row - st + 2]; for (let i = b; i < b + row; i += st) { const x = p[i], y = p[i + 1], z = p[i + 2], dx = x - x0, dy = y - y0, dz = z - z0; P += Math.sqrt(dx * dx + dy * dy + dz * dz); x0 = x; y0 = y; z0 = z; }   // хорды через 6 столбцов: складки не в счёт, меряем разворот полотна
+      const L = girth[r] * Hp * Math.sqrt(this.give[r]); if (P > L) { const f = Math.min(CLOTH.hoopMax, (1 - L / P) * .8); for (let i = b; i < b + row; i += 3) { p[i] -= (p[i] - cx) * f; p[i + 2] -= (p[i + 2] - cz) * f; } } }
+  }
+
+  /** Тело: овалы таза и подъюбника, ноги (пара труб как одно тело — ткань не проваливается между ними), нижний слой, пол. */
+  collide(last = true) {
+    const { p, q, nu, nv, twist } = this, S = this.support, K = this.k, row = nu * 3, fy = CLOTH.floorY + K.layer * .4, fg = CLOTH.floorGrip;
+    if (S && !this.under) {                // верхнему слою тело не нужно: под ним уже лежит юбка
+      const m = S.m, d = S.d, x0 = m[0], x1 = m[1], x2 = m[2], y0 = m[3], y1 = m[4], y2 = m[5], z0 = m[6], z1 = m[7], z2 = m[8], tx = m[9], ty = m[10], tz = m[11], { f: F, rm: RM, sl: SL, cz: CZ, k: KK } = S, iv = (S.n - 1) / (S.y1 - S.y0), mx = S.n - 1.001, lay = K.layer, sx = S.sway[0], sz = S.sway[1], HB = S.hb, hm = S.hbMax, grip = CLOTH.grip, top = S.y1, span = 1 / (S.y1 - S.y0), su = this.su, cu = this.cu;
+      if (last) for (let r = 1; r < nv; r++) {
+        const b = r * row, ct = Math.cos(twist[r]), st = Math.sin(twist[r]);
+        for (let c = 0, i = b; c < nu; c++, i += 3) {
+          const X = p[i] - tx, Y = p[i + 1] - ty, Z = p[i + 2] - tz, ly = y0 * X + y1 * Y + y2 * Z; let f = (ly - S.y0) * iv; if (f >= mx) continue; if (f < 0) f = 0; const g = f | 0, t = f - g, g1 = g + 1, w = (top - ly) * span, sway = w * w;
+          const lx = x0 * X + x1 * Y + x2 * Z - sx * sway, zc = z0 * X + z1 * Y + z2 * Z - sz * sway - (CZ[g] + (CZ[g1] - CZ[g]) * t), q2 = lx * lx + zc * zc, Rm = RM[g] + (RM[g1] - RM[g]) * t + lay + hm; if (q2 >= Rm * Rm) continue;
+          let q0 = Math.sqrt(q2 + 1e-10), dx = lx / q0, dz = zc / q0; const nx = su[c] * ct + cu[c] * st, nz = cu[c] * ct - su[c] * st; let side = dx * nx + dz * nz; if (side < .1) { dx = nx; dz = nz; q0 = side < 0 ? -q0 : q0 * side; }   // провалилась за ось — вытаскиваем на свою сторону
+          const a = g * 6, e = a + 6, s = 1 - t, c2 = 2 * dz * dz - 1, c3 = 2 * dz * c2 - dz, c4 = 2 * c2 * c2 - 1, c5 = 2 * dz * c4 - c3;
+          let R = lay + (F[a] * s + F[e] * t) + (F[a + 1] * s + F[e + 1] * t) * dz + (F[a + 2] * s + F[e + 2] * t) * c2 + (F[a + 3] * s + F[e + 3] * t) * c3 + (F[a + 4] * s + F[e + 4] * t) * c4 + (F[a + 5] * s + F[e + 5] * t) * c5;
+          if (hm > 0) { const h = g * 4, kx = dx > .588 ? 1 : dx < -.588 ? 0 : .5 + dx * .85, kz = dz > .8 ? 1 : dz < -.8 ? 0 : .5 + dz * .625; R += ((HB[h] * s + HB[h + 4] * t) * (1 - kx) + (HB[h + 1] * s + HB[h + 5] * t) * kx) * (1 - kz) + ((HB[h + 2] * s + HB[h + 6] * t) * (1 - kx) + (HB[h + 3] * s + HB[h + 7] * t) * kx) * kz; }   // бедро подаётся вперёд — кожа на сгибе едет за ним
+          if (q0 >= R) continue;
+          const sl = SL[g], kk = (KK[g] + (KK[g1] - KK[g]) * t) * (R - q0) / (1 + sl * sl), mxl = dx * kk, mzl = dz * kk, myl = sl * kk;   // толкаем по нормали стенки: на куполе ткань лежит, а не съезжает
+          p[i] += x0 * mxl + y0 * myl + z0 * mzl; p[i + 1] += x1 * mxl + y1 * myl + z1 * mzl; p[i + 2] += x2 * mxl + y2 * myl + z2 * mzl;
+          const lz = zc, bx = d[0] * lx + d[3] * ly + d[6] * lz + d[9], by = d[1] * lx + d[4] * ly + d[7] * lz + d[10], bz = d[2] * lx + d[5] * ly + d[8] * lz + d[11];   // трение: точка на опоре едет вместе с ней
+          p[i] -= (p[i] - q[i] - bx) * grip; p[i + 1] -= (p[i + 1] - q[i + 1] - by) * grip * .3; p[i + 2] -= (p[i + 2] - q[i + 2] - bz) * grip;
+        }
+      }
+      if (S.legsOn) {
+        const L = S.legs, il = (LEG_LEVELS - 1) / S.legTop, end = nu * nv * 3, lay2 = K.layer + CLOTH.skin, lg = CLOTH.legGrip;
+        for (let i = row; i < end; i += 3) {
+          const X = p[i] - tx, Y = p[i + 1] - ty, Z = p[i + 2] - tz, ly = y0 * X + y1 * Y + y2 * Z, f = ly * il; if (f >= LEG_LEVELS - 1.001) continue;
+          const ff = f < 0 ? 0 : f, g = ff | 0, t = ff - g, a = g * 8, xl = L[a] + (L[a + 8] - L[a]) * t, zl = L[a + 1] + (L[a + 9] - L[a + 1]) * t, rl = L[a + 2] + (L[a + 10] - L[a + 2]) * t, xr = L[a + 3] + (L[a + 11] - L[a + 3]) * t, zr = L[a + 4] + (L[a + 12] - L[a + 4]) * t, rr = L[a + 5] + (L[a + 13] - L[a + 5]) * t, w = L[a + 6] + (L[a + 14] - L[a + 6]) * t;
+          const lx = x0 * X + x1 * Y + x2 * Z, lz = z0 * X + z1 * Y + z2 * Z, pz = lz * w, zl2 = zl * w, ex = xr - xl, ez = zr * w - zl2; let s = ((lx - xl) * ex + (pz - zl2) * ez) / (ex * ex + ez * ez + 1e-9); s = s < 0 ? 0 : s > 1 ? 1 : s; const R = rl + (rr - rl) * s + lay2, dx = lx - xl - ex * s, dz = pz - zl2 - ez * s, d2 = dx * dx + dz * dz; if (d2 >= R * R) continue;
+          const k = R / Math.sqrt(d2 + 1e-8) - 1, mx = dx * k, mz = dz * k / w, ax = p[i] + x0 * mx + z0 * mz, ay = p[i + 1] + x1 * mx + z1 * mz, az = p[i + 2] + x2 * mx + z2 * mz;
+          p[i] = ax - (ax - q[i] - d[0] * lx - d[3] * ly - d[6] * lz - d[9]) * lg; p[i + 1] = ay; p[i + 2] = az - (az - q[i + 2] - d[2] * lx - d[5] * ly - d[8] * lz - d[11]) * lg;   // нога едет вместе с тазом: трение — относительно неё, а не мира
+        }
+      }
+    }
+    if (this.under && last) this.layerOver();
+    const FL = this.floor; for (let i = row, e = nu * nv * 3, k = nu; i < e; i += 3, k++) { const h = FL ? FL[k] + fy : fy; if (p[i + 1] < h) { p[i + 1] = h; p[i] -= (p[i] - q[i]) * fg; p[i + 2] -= (p[i + 2] - q[i + 2]) * fg; } }
+  }
+
+  /** Верхний слой лежит на нижнем: сравниваем с точкой нижней сетки того же места кроя, по её нормали. */
+  layerOver() {
+    const { p, nu, nv, twist } = this, U = this.under, B = U.cloth, bp = B.p, bn = B.nrm, bnu = B.nu, gap = U.gap, mapU = U.u, mapV = U.v, tw = B.twist;
+    for (let r = 1; r < nv; r++) for (let c = 0; c < nu; c++) {
+      const i = (r * nu + c) * 3, fv = mapV[r * nu + c]; if (fv >= B.nv - 1) continue; const r0 = fv | 0, t = fv - r0; let fu = mapU[c] + (twist[r] - tw[r0]) / TAU * bnu; fu -= Math.floor(fu / bnu) * bnu; const c0 = (fu | 0) % bnu, s = fu - (fu | 0), c1 = c0 + 1 === bnu ? 0 : c0 + 1, a = (r0 * bnu + c0) * 3, b = (r0 * bnu + c1) * 3, e = a + bnu * 3, g = b + bnu * 3, w0 = (1 - s) * (1 - t), w1 = s * (1 - t), w2 = (1 - s) * t, w3 = s * t;
+      const x = bp[a] * w0 + bp[b] * w1 + bp[e] * w2 + bp[g] * w3, y = bp[a + 1] * w0 + bp[b + 1] * w1 + bp[e + 1] * w2 + bp[g + 1] * w3, z = bp[a + 2] * w0 + bp[b + 2] * w1 + bp[e + 2] * w2 + bp[g + 2] * w3, nx = bn[e] * .5 + bn[g] * .5, ny = bn[e + 1] * .5 + bn[g + 1] * .5, nz = bn[e + 2] * .5 + bn[g + 2] * .5;
+      const d = (p[i] - x) * nx + (p[i + 1] - y) * ny + (p[i + 2] - z) * nz, k = gap - d; if (k > 0) { const f = Math.min(k, .03) * .85; p[i] += nx * f; p[i + 1] += ny * f; p[i + 2] += nz * f; }
+    }
+  }
+
+  /** Направления столбцов вокруг тела (для вытаскивания глубоко провалившихся точек). */
+  setU(us) { const { nu } = this; this.su = new Float32Array(nu); this.cu = new Float32Array(nu); this.u = new Float32Array(us); for (let c = 0; c < nu; c++) { this.su[c] = Math.sin(us[c] * TAU); this.cu[c] = Math.cos(us[c] * TAU); } }
+
+  /** Проверка здоровья: NaN и слишком далёкие точки возвращаются в цель. Возвращает число исправленных. */
+  heal() {
+    const { p, q, v, goal, n } = this, S = this.support, ox = S ? S.m1[9] : 0, oy = S ? S.m1[10] + .9 : .9, oz = S ? S.m1[11] : 0, F = CLOTH.farMax; let bad = 0;
+    for (let i = 0; i < n * 3; i += 3) { const x = p[i] - ox, y = p[i + 1] - oy, z = p[i + 2] - oz, d = x * x + y * y + z * z; if (!(d < F * F)) { bad++; for (let k = 0; k < 3; k++) { p[i + k] = q[i + k] = goal[i + k]; v[i + k] = 0; } } }
+    return bad;
+  }
+}
