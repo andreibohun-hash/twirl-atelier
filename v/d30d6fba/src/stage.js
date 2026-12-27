@@ -1,0 +1,319 @@
+// stage.js — сцена, свет, камера и итоговый кадр.
+// Порядок кадра: буфер пола (тень и контакт прошлого кадра) → контакт снизу или отражение, через кадр → карта тени → сцена в HDR (MSAA) → сияние, тон, цвет.
+// Место действия вращается вместе с камерой (yaw кадра): задник, свет и отражения всегда «как снято», а платье поворачивается к нам.
+import * as THREE from 'three';
+import { clamp, damp, log, smooth } from './util.js';
+import { createFx } from './fx.js';
+import { createRooms, dirOf } from './shaders/env.js';
+import { createSet, CONTACT_H } from './shaders/set.js';
+import { createPost } from './shaders/post.js';
+import { thin, back } from './shaders/thin.js';
+import { createGlass } from './shaders/glass.js';
+import { PLACES, PLATE_OF } from './shaders/places.js';
+
+/** Кадры: точка камеры, куда смотрит, угол обзора, доля размытия задника. Метры; героиня в начале координат, лицом к +Z, рост 1,72.
+ *  «full» — числа из DESIGN.md. Остальные держат главное выше лотка: нижняя четверть экрана занята интерфейсом. */
+export const SHOTS = {
+  full:   { pos: [0, 1.30, 5.40], at: [0, .72, 0], fov: 30, blur: .12 },
+  bodice: { pos: [0, 1.34, 2.62], at: [0, 1.13, 0], fov: 25, blur: .85 },
+  waist:  { pos: [0, 1.20, 2.75], at: [0, .90, 0], fov: 26, blur: .8 },
+  hem:    { pos: [0, .92, 3.10], at: [0, .20, 0], fov: 27, blur: .6 },
+  sleeve: { pos: [0, 1.38, 2.60], at: [.13, 1.08, 0], fov: 26, blur: .85, yaw: .5 },
+  face:   { pos: [0, 1.57, 1.95], at: [0, 1.46, 0], fov: 21, blur: 1 },
+  reveal: { pos: [0, 1.02, 7.60], at: [0, .84, 0], fov: 23.5, blur: .10 },
+  photo:  { pos: [0, 1.12, 6.60], at: [0, .87, 0], fov: 20, blur: .30 },
+};
+/** Уровни качества: предел DPR, карта тени, доля размера отражения (0 — нет), сэмплы сглаживания, сияние, тень раз в столько кадров.
+ *  Контакт снимается на чётных кадрах, отражение на нечётных, оба на облегчённых сетках (shaders/thin.js); карта тени — в начале основного прохода. */
+export const TIERS = {
+  high: { dpr: 2,    shadow: 1536, reflect: .36, msaa: 4, post: true, shade: 1 },
+  mid:  { dpr: 1.5,  shadow: 1024, reflect: .28, msaa: 4, post: true, shade: 1 },
+  low:  { dpr: 1.15, shadow: 1024, reflect: 0,   msaa: 4, post: true, shade: 2 },
+};
+const AIR = { breath: .0011, breathY: .0009 };   // дыхание камеры, доля расстояния до героини
+const TRAIN = .5;                                // м: насколько шлейф уходит дальше за фигуру
+const FIG_R = 1.38;                              // м: полуширина карты тени вокруг фигуры — юбка в твирле входит целиком
+const SMALL = { table: { r: .86, floor: 1.9 }, machine: { r: .62, floor: 1.5 } };   // у стола и машинки мир меньше: карта тени и буфер пола плотнее
+
+const WAIT_MS = 4000;                            // дольше предмет за кулисами не держим: покажем, даже если кадр дёрнется
+const WHITEN = { key: .66, fill: .25, rim: .30 };   // сколько белого подмешано в цвет источника: роза должна остаться розой и на закате
+
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), Yup = V(0, 1, 0);
+
+export async function createStage({ canvas, w, h, dpr = Math.min(globalThis.devicePixelRatio || 1, 2), tier = 'high' }) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, stencil: false, depth: false, powerPreference: 'high-performance' });
+  renderer.toneMapping = THREE.NoToneMapping; renderer.outputColorSpace = THREE.LinearSRGBColorSpace;   // перевод в sRGB делает итоговый проход
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false; renderer.info.autoReset = false;
+  canvas.style.backgroundColor = '#e4d3c0';     // пока контекст потерян, видна тёплая стена, а не чёрный экран
+
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(SHOTS.full.fov, w / h, .08, 60), root = new THREE.Group(), air = new THREE.Group();
+  root.name = 'root'; air.name = 'air'; scene.add(root, air);
+  const key = new THREE.DirectionalLight('#fff', 3), fill = new THREE.DirectionalLight('#fff', .5), rim = new THREE.DirectionalLight('#fff', 2), hemi = new THREE.HemisphereLight('#fff', '#999', .4);
+  key.castShadow = true; key.name = 'key'; scene.add(key, key.target, fill, fill.target, rim, rim.target, hemi);
+  const rooms = createRooms(renderer), set = createSet(renderer), post = createPost(renderer, set.tri); scene.add(set.mesh); scene.environment = rooms.texture;
+
+  // ───────────── цели отрисовки ─────────────
+  let hdr = null, refl = null;
+  let hadR = false; const mirror = new THREE.PerspectiveCamera(), mP = V(), mD = V(), mU = V(), black = new THREE.Color(0); mirror.name = 'mirror';
+  function targets() {
+    const T = TIERS[stage.q.tier], W = Math.max(2, Math.round(stage.w * stage.q.dpr)), H = Math.max(2, Math.round(stage.h * stage.q.dpr));
+    if (hdr && hdr.width === W && hdr.height === H && hdr.samples === T.msaa) return;
+    hdr?.dispose(); refl?.dispose();
+    hdr = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: T.msaa, depthBuffer: true, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); hdr.texture.name = 'hdr';
+    const k = T.reflect || .25; refl = new THREE.WebGLRenderTarget(Math.round(W * k), Math.round(H * k), { type: THREE.HalfFloatType, depthBuffer: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter }); refl.texture.name = 'reflection';
+    set.U.tRefl.value = refl.texture; set.U.uReflPx.value.set(1 / refl.width, 1 / refl.height); post.resize(W, H);
+  }
+  /** Карта тени своя: нужна только глубина, поэтому цветная половина — один байт на тексель (у three — четыре). */
+  function shadowSize(n, light = key) {
+    const S = light.shadow; if (S.map && S.map.width === n) return; S.map?.depthTexture?.dispose(); S.map?.dispose(); S.mapSize.set(n, n);
+    const m = new THREE.WebGLRenderTarget(n, n, { format: THREE.RedFormat, generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), d = m.depthTexture = new THREE.DepthTexture(n, n, THREE.UnsignedIntType); m.texture.name = light.name + '.shadow.color';
+    d.name = light.name + '.shadow'; d.format = THREE.DepthFormat; d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter; S.map = m;
+  }
+
+  // ───────────── задники: файл держим сжатым, на видеокарте — текущий и предыдущий ─────────────
+  const plates = new Map(); let info = {}, lastPlates = [];
+  const asset = (p) => new URL('../../../a/8696fedc/plates/' + p, import.meta.url).href;
+  const plate = (id) => { if (!plates.has(id)) plates.set(id, { id, blob: null, tex: null, bok: null, used: 0 }); return plates.get(id); };
+  async function fetchPlate(id) {
+    const p = plate(id); if (p.blob) return p;
+    try { const r = await fetch(asset(id + '.jpg')); if (!r.ok) throw new Error(r.status); p.blob = await r.blob(); } catch (e) { p.blob = null; log('event', 'plate.missing', id); } return p;
+  }
+  async function uploadPlate(id) {
+    const p = await fetchPlate(id); if (p.tex) return p; if (p.busy) return p.busy;
+    p.busy = (async () => {
+      let img; if (p.blob) img = await createImageBitmap(p.blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none', imageOrientation: 'flipY' }).catch(() => null);
+      if (!img) img = sketchPlate(id);
+      const t = new THREE.Texture(img); t.flipY = !p.blob; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; t.needsUpdate = true; t.name = 'plate.' + id;
+      if (!lost) { renderer.initTexture(t); p.bok = set.bokeh(t, PLACES[id]?.glow ?? 1.5); } p.tex = t; p.busy = null; return p;
+    })(); return p.busy;
+  }
+  function dropPlates(keep) { for (const p of plates.values()) if (p.tex && !keep.includes(p.id)) { p.tex.dispose(); p.tex.image?.close?.(); p.bok?.dispose(); p.tex = p.bok = null; } }
+
+  // ───────────── вид места: числа, которые плавно перетекают ─────────────
+  const C = new THREE.Color(), rgb = (c) => { C.set(c); return [C.r, C.g, C.b]; };
+  /** Место → плоский массив чисел. Цвета света берём из plates.json, силы и углы — из places.js. */
+  function pack(id) {
+    const p = PLACES[id], j = info[id] || {}, col = (k) => rgb(j[k]?.color || p[k].color).map((c) => c + (1 - c) * WHITEN[k]), az = j.key?.az ?? p.key.az, el = j.key?.el ?? p.key.el, G = p.grade, f = j.floor || {};
+    const gloss = f.gloss != null ? f.gloss : p.floor.gloss;
+    return [...col('key').map((c) => c * p.key.i), az, el, ...col('fill').map((c) => c * p.fill.i), p.fill.az, p.fill.el, ...col('rim').map((c) => c * p.rim.i), p.rim.az, p.rim.el, // 0..14
+      ...rgb(p.hemi.sky).map((c) => c * p.hemi.i), ...rgb(p.hemi.ground).map((c) => c * p.hemi.i),            // 15..20
+      gloss, p.floor.rough, p.shadow.k, ...rgb(p.shadow.tint), ...rgb(p.shaft.color), p.shaft.i,               // 21..30
+      G.exposure, G.contrast, G.sat, G.vig, ...rgb(G.shadows), ...rgb(G.lights), G.split, p.glow, ...p.back, ...p.tone, p.deep || 0];   // 31..50
+  }
+  let A = null, B = null; const N = [], L = { key: V(), fill: V(), rim: V() };
+  const tr = { from: 'atelier', to: 'atelier', t: 1, dur: .001, done: null };
+  const D = V();
+  /** Числа места → четыре источника и их направления. */
+  function lamps(n, q, d, yaw) {
+    const put = (light, o, dir) => { const m = Math.max(n[o], n[o + 1], n[o + 2], 1e-4); light.intensity = m; light.color.setRGB(n[o] / m, n[o + 1] / m, n[o + 2] / m); dirOf(n[o + 3], n[o + 4], dir).applyAxisAngle(Yup, yaw); };
+    put(q.key, 0, d.key); put(q.fill, 5, d.fill); put(q.rim, 10, d.rim);
+    const hm = Math.max(n[15], n[16], n[17], 1e-4); q.hemi.intensity = hm; q.hemi.color.setRGB(n[15] / hm, n[16] / hm, n[17] / hm); q.hemi.groundColor.setRGB(n[18] / hm, n[19] / hm, n[20] / hm);
+  }
+  /** Разложить текущие числа по источникам, цветокоррекции и полу. yaw — поворот места вслед за камерой. */
+  function applyLook(yaw) {
+    const e = tr.t >= 1 ? 1 : tr.t * tr.t * (3 - 2 * tr.t); for (let i = 0; i < B.length; i++) N[i] = A[i] + (B[i] - A[i]) * e;
+    lamps(N, stage.lights, L, yaw);
+    const U = set.U; U.uSh.value.x = N[23]; U.uShTint.value.setRGB(N[24] * 1.6, N[25] * 1.6, N[26] * 1.6); U.uRefl.value.x = N[21]; U.uRefl.value.y = N[22];
+    U.uShaft.value.set(N[27], N[28], N[29], N[30]); U.uBack.value.set(N[43], N[44], N[45], N[46]); U.uTone.value.setRGB(N[47], N[48], N[49]); U.uDeep.value = N[50]; const P = post.uniforms; P.uGrade.value.set(N[31], N[32], N[33], N[34]); P.uShad.value.setRGB(N[35], N[36], N[37]); P.uHigh.value.setRGB(N[38], N[39], N[40]); P.uSplit.value = N[41];
+    U.uPlateMix.value = e; const small = (id) => (SMALL[id] ? 1 : 0); U.uTableA.value = small(tr.from); U.uTableB.value = small(tr.to);
+    rooms.mix(tr.from, tr.to, e); scene.environmentRotation.y = yaw;
+  }
+
+  // ───────────── публичный объект ─────────────
+  const tierCb = [], sceneCb = []; let lost = false, frame = 0, now0 = 0, lookDirty = true;
+  const vv = V(), ndc = new THREE.Vector2(), rc = new THREE.Raycaster(), fig = V(), prevFig = V(9, 9, 9);
+  const stage = {
+    renderer, scene, camera, root, air, lights: { key, fill, rim, hemi }, w, h, sceneId: null, SHOTS,
+    q: { tier: TIERS[tier] ? tier : 'high', dpr: Math.min(dpr, TIERS[tier]?.dpr ?? 2), shadow: TIERS[tier]?.shadow ?? 2048, reflect: true, post: true },
+    /** Группы, которые надо скомпилировать и один раз нарисовать до игры: материалы и эффекты кладут сюда свои образцы. */
+    warmers: [], afterWarm: [], rooms, wind: { value: 0 }, time: { value: 0 }, form: { value: new THREE.Vector4(0, 0, 1, 0) }, post: post.uniforms,
+    setTier(t) {
+      if (!TIERS[t] || t === stage.q.tier) return; const T = TIERS[t]; stage.q = { tier: t, dpr: Math.min(dprMax, T.dpr), shadow: T.shadow, reflect: T.reflect > 0, post: T.post };
+      stage.resize(stage.w, stage.h, dprMax); tierCb.forEach((f) => f(t)); log('event', 'tier', t);
+    },
+    onTier(cb) { tierCb.push(cb); }, onScene(cb) { sceneCb.push(cb); },
+    /** Подготовить место заранее (картинка, боке, комната): тогда setScene не ждёт ни сети, ни видеокарты. */
+    async prepare(id) { if (!PLACES[id]) return; await Promise.all([uploadPlate(PLATE_OF[id]), SMALL[id] ? uploadPlate('table') : null]); if (!lost && !rooms.has(id)) rooms.make(id, PLACES[id]); },
+    async setScene(id, { dur = .8 } = {}) {
+      if (!PLACES[id]) id = 'atelier'; const my = stage._turn = (stage._turn || 0) + 1; await stage.prepare(id); if (my !== stage._turn) return;
+      if (tr.done) { const d = tr.done; tr.done = null; d(); }
+      const first = !B, pa = plate(PLATE_OF[tr.to]), pb = plate(PLATE_OF[id]); A = first ? pack(id) : tr.t < 1 ? N.slice() : B; B = pack(id); tr.from = first ? id : tr.to; tr.to = id; tr.t = first || dur <= 0 ? 1 : 0; tr.dur = Math.max(.001, dur); stage.sceneId = id; turned = my; if (!SMALL[id]) home = id;
+      const U = set.U, a = first ? pb : pa.tex ? pa : pb; U.tA.value = a.tex; U.tBokA.value = a.bok?.texture; U.tB.value = pb.tex; U.tBokB.value = pb.bok?.texture; U.uGlow.value.set(PLACES[tr.from].glow, PLACES[id].glow);
+      if (SMALL[id]) U.tTable.value = plate('table').tex; lastPlates = [...new Set([PLATE_OF[id], ...(SMALL[id] ? ['table'] : []), ...lastPlates])].slice(0, 2); dropPlates([...lastPlates, a.id]);
+      const sm = SMALL[id]; reach(sm ? sm.r : FIG_R, sm ? sm.floor : 4.4); if (sm) rig.free(id === 'table' ? V(0, 2.5, .22) : V(0, .62, .86), id === 'table' ? V(0, 0, 0) : V(0, .04, -.10), id === 'table' ? 30 : 34, 0);
+      lookDirty = true; stage.fx.ambient(PLACES[id].air); log('screen', 'scene', id); sceneCb.forEach((f) => f(id));
+      if (tr.t >= 1) return; return new Promise((r) => { tr.done = r; });
+    },
+    /** Точка мира → экран, CSS px. */
+    project(p, out = { x: 0, y: 0 }) { vv.copy(p).project(camera); out.x = (vv.x * .5 + .5) * stage.w; out.y = (.5 - vv.y * .5) * stage.h; out.z = vv.z; return out; },
+    /** Луч из точки экрана (CSS px). Объект общий: не хранить. */
+    ray(x, y) { ndc.set(x / stage.w * 2 - 1, 1 - y / stage.h * 2); rc.setFromCamera(ndc, camera); return rc; },
+    resize(w2, h2, d) {
+      if (d) dprMax = Math.min(d, 2); stage.w = w2; stage.h = h2; stage.q.dpr = Math.min(dprMax, TIERS[stage.q.tier].dpr); shadowSize(TIERS[stage.q.tier].shadow);
+      renderer.setPixelRatio(stage.q.dpr); renderer.setSize(w2, h2, false); camera.aspect = w2 / h2; camera.updateProjectionMatrix(); targets(); stage.fx?.resize(w2, h2, stage.q.dpr);
+    },
+    update(dt, now) {
+      now0 = now; stage.time.value = now; if (SMALL[stage.sceneId] && root.visible && turned === stage._turn) stage.setScene(home, { dur: 0 });   // героиня уже на виду, а место ещё стол или машинка: возвращаем прежнее, иначе свет чужой и тень обрезана краем малой карты
+      rig.update(dt, now);
+      if (tr.t < 1) { tr.t = Math.min(1, tr.t + dt / tr.dur); lookDirty = true; if (tr.t >= 1 && tr.done) { const d = tr.done; tr.done = null; setTimeout(d, 0); } }
+      if (lookDirty || rig.setYaw !== lastYaw) { applyLook(rig.setYaw); lastYaw = rig.setYaw; lookDirty = tr.t < 1; }
+      place(); stage.fx.update(dt, now);
+    },
+    /** Кадр игры. render(true) — всё с нуля в этом же кадре: для снимков и листов. */
+    render(full = false) { draw(camera, null, hdr, refl, undefined, full === true); },
+    /** Зеркальце: фигура с платьем в маленькой картинке при свете мастерской, какое бы место ни стояло. Подробно — shaders/glass.js. */
+    mirror(o) { return glass.make(o); },
+    warm, photo, profile,
+    get lost() { return lost; },
+  };
+  let dprMax = Math.min(dpr, 2), lastYaw = 1e9, turned = 0, home = 'atelier';   // turned — последняя доведённая смена места, home — последнее место с героиней
+
+  /** Где стоит фигура: тот, за кем следит камера, иначе дальше всех ушедший от нуля ребёнок root (героиня идёт, платье группу не двигает). */
+  function place() {
+    fig.set(0, 0, 0); let best = 0; if (rig.obj) { rig.obj.getWorldPosition(fig); } else for (const c of root.children) { const d = c.position.x ** 2 + c.position.z ** 2; if (d > best) { best = d; fig.copy(c.position); } }
+    fig.y = 0; const r = key.shadow.camera.right, cy = SMALL[stage.sceneId] ? 0 : .82, step = 2 * r / key.shadow.mapSize.x * 4;
+    key.target.position.set(Math.round(fig.x / step) * step, cy, Math.round(fig.z / step) * step); key.position.copy(key.target.position).addScaledVector(L.key, 6); fill.position.copy(L.fill); rim.position.copy(L.rim);
+    stage.form.value.set(fig.x, fig.z, SMALL[stage.sceneId] ? 0 : 1, 0); set.rect.x = fig.x; set.rect.y = fig.z; const U = set.U, y = rig.setYaw, c = Math.cos(y), s = Math.sin(y); U.uSetRot.value.set(c, 0, -s, 0, 1, 0, s, 0, c); U.uSetInv.value.set(c, 0, s, 0, 1, 0, -s, 0, c);
+    U.uFocus.value = rig.blur; U.uTime.value = post.uniforms.uTime.value = now0 % 1000;
+  }
+  function reach(r, floor) { const c = key.shadow.camera; c.left = -r; c.right = r; c.top = r; c.bottom = -r; c.near = .5; c.far = 12; c.updateProjectionMatrix(); key.shadow.bias = -.00045; key.shadow.normalBias = .0045 * r; key.shadow.radius = 2.2; set.rect.z = floor; }
+
+  // ───────────── новый материал не останавливает кадр ─────────────
+  // Шаги игры заводят предметы и после прогрева. Пока видеодрайвер собирает для них шейдер (в фоне), предмет ждёт за кулисами — без слоёв, — а кадры идут.
+  let met = new WeakSet(); const backstage = [];
+  const known = (m) => { const q = renderer.properties.get(m).currentProgram; if (q && !q.isReady()) return false; met.add(m); return true; };
+  const settled = (o) => { const m = o.material; if (!Array.isArray(m)) return known(m); let ok = true; for (let i = 0; i < m.length; i++) if (!known(m[i])) ok = false; return ok; };
+  const fresh = (m) => { if (!Array.isArray(m)) return !met.has(m); for (let i = 0; i < m.length; i++) if (!met.has(m[i])) return true; return false; };
+  const meet = (o) => { if (!o.material || !o.layers.mask || !fresh(o.material)) return; renderer.compile(o, camera, scene); if (settled(o)) return; backstage.push({ o, mask: o.layers.mask, till: performance.now() + WAIT_MS }); o.layers.mask = 0; log('event', 'shader.wait', o.name || o.material.name || o.material.type); };
+  function curtain() {
+    for (let i = backstage.length - 1; i >= 0; i--) { const w = backstage[i]; if (!settled(w.o) && performance.now() < w.till) continue; w.o.layers.mask = w.mask; backstage.splice(i, 1); }
+    scene.traverseVisible(meet);
+  }
+
+  /** Нижний край кадра — плоскость для отражённого мира: edge > 0 — точка видна в полу. Возвращает, до какой высоты виден дальний бок платья; меньше нуля — отражения в кадре нет. */
+  const edge = new THREE.Vector4(), low = new THREE.Vector4(0, -1, 0, CONTACT_H), whole = new THREE.Vector4(0, 0, 0, 1), e1 = V(), e2 = V();
+  function seen(cam) {
+    const M = set.U.uInvVP.value, c = cam.position; e1.set(-1, -1, 1).applyMatrix4(M).sub(c); e2.set(1, -1, 1).applyMatrix4(M).sub(c); e1.cross(e2).normalize(); if (e1.y < 0) e1.negate(); edge.set(e1.x, -e1.y, e1.z, -e1.dot(c));
+    const dx = fig.x - c.x, dz = fig.z - c.z, k = 1 + (FIG_R + TRAIN) / Math.max(Math.hypot(dx, dz), .01); return (edge.x * (c.x + dx * k) + edge.z * (c.z + dz * k) + edge.w) / Math.max(e1.y, 1e-4);
+  }
+  /** Один кадр: cam — чьими глазами, target — экран или цель снимка, Hd и Rf — рабочие цели под этот размер. */
+  function draw(cam, target, Hd, Rf, chain, force) {
+    if (lost || !B) return; renderer.info.reset(); const T = TIERS[stage.q.tier], U = set.U, small = !!SMALL[stage.sceneId]; frame++; if (!force) { curtain(); if (cam === camera) glass.tick(now0, frame); }
+    cam.updateMatrixWorld(); U.uInvVP.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse); U.uCam.value.setFromMatrixPosition(cam.matrixWorld); U.uCamSet.value.copy(U.uCam.value).applyMatrix3(U.uSetRot.value); set.cover(); U.uFig.value.copy(fig).applyMatrix3(U.uSetRot.value); set.FU.uFig.value = fig;
+    const seeAir = air.visible, odd = frame & 1, live = !small && root.visible && root.children.length > 0, up = live ? seen(cam) : -1, useR = T.reflect > 0 && live && N[21] > .02 && up > 0;   // на крупном плане лифа ног в полу не видно — отражение не снимаем
+    set.mesh.visible = air.visible = false;   // комната читает буферы пола и отражения: пока мы в них рисуем, её на сцене нет
+    renderer.shadowMap.needsUpdate = false; let shade = force || !odd || T.shade < 2; U.uSh.value.y = small ? 0 : .62; U.uSh.value.z = small ? 0 : .55; U.uRefl.value.z = useR ? 1 : 0; U.tFloor.value = set.floorRT.texture;
+    if (!force) set.floorPass(key, L.key);   // тень на полу — с прошлого кадра: на глаз незаметно, зато всегда одинаково; для снимка — с этого
+    // контакт снимаем через кадр и только с того, что ниже 42 см; карту тени — в основном кадре. Снимку она нужна раньше, для пола: там её заводит контакт, и прятать ничего нельзя
+    if (live && (force || !odd)) { thin(root, 'floor', force ? whole : low); set.contact(scene, force); if (force) shade = false; back(); }
+    if (useR && (force || odd || !hadR)) {
+      // зеркальная камера под полом: картинка нужна только для фигуры — пол и стена уже нарисованы на заднике
+      mP.setFromMatrixPosition(cam.matrixWorld); cam.getWorldDirection(mD); mU.set(0, 1, 0).applyQuaternion(cam.quaternion); mirror.position.set(mP.x, -mP.y, mP.z); mirror.up.set(mU.x, -mU.y, mU.z); vv.set(mP.x + mD.x, -(mP.y + mD.y), mP.z + mD.z); mirror.lookAt(vv);
+      mirror.projectionMatrix.copy(cam.projectionMatrix); mirror.projectionMatrixInverse.copy(cam.projectionMatrixInverse); mirror.updateMatrixWorld(); U.uReflVP.value.multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse);
+      thin(root, 'mirror', edge); renderer.setRenderTarget(Rf); renderer.setClearColor(black, 0); renderer.clear(); renderer.render(scene, mirror); back();
+    }
+    hadR = useR; if (force) set.floorPass(key, L.key); renderer.shadowMap.needsUpdate = shade;
+    U.uAsp.value = Hd.width / Hd.height; U.uPx.value.set(1 / Hd.width, 1 / Hd.height); set.mesh.visible = true; air.visible = seeAir; renderer.setRenderTarget(Hd); renderer.setClearColor(black, 1); renderer.clear(); renderer.render(scene, cam);
+    post.render(Hd, target, T.post, chain); renderer.setRenderTarget(null);
+  }
+
+  // ───────────── прогрев, снимок, замер ─────────────
+  /** Собрать все программы и один раз нарисовать всё, что появится позже: первый показ не должен дёргать. */
+  async function warm() {
+    const ms = stage.warmMs = {}; let t = performance.now(); const lap = (k) => { const n = performance.now(); ms[k] = Math.round(n - t); t = n; };
+    for (const id of Object.keys(PLACES)) { if (!rooms.has(id)) rooms.make(id, PLACES[id]); await 0; } lap('rooms');
+    Promise.all(Object.values(PLATE_OF).map(fetchPlate)).then(() => fetchPlate('table'));      // файлы — в фоне, сжатыми
+    const g = new THREE.Group(); g.position.set(0, .2, 0); g.scale.setScalar(.001);   // .2 м: ниже 42 см образцы видит и контактная тень
+    stage.warmers.forEach((f) => { try { const o = typeof f === 'function' ? f() : f; if (o) g.add(o); } catch (e) { log('event', 'warmer', e.message); } }); root.add(g); const vis = []; air.traverse((o) => { vis.push(o, o.visible); o.visible = true; });
+    try { await renderer.compileAsync(scene, camera); } catch (e) { log('event', 'compile', e.message); } lap('compile');
+    draw(camera, null, hdr, refl, undefined, true); draw(camera, null, hdr, refl, undefined, true); root.remove(g); for (let i = 0; i < vis.length; i += 2) vis[i].visible = vis[i + 1]; draw(camera, null, hdr, refl, undefined, true); lap('draw');
+    for (const f of stage.afterWarm) await f(); { const g = glass.make({ w: 32, h: 40 }); g.draw(true); g.dispose(); } draw(camera, null, hdr, refl, undefined, true); lap('samples'); log('event', 'warm', JSON.stringify(ms));
+  }
+  // зеркальце: свет и комната мастерской, фон — размытый задник стоящего места (у стола и машинки это она и есть)
+  const glass = createGlass({ renderer, root, tri: set.tri, post, form: stage.form, tier: () => stage.q.tier, lamps: (q, d) => lamps(pack('atelier'), q, d, 0), room: () => rooms.of('atelier') || rooms.texture, plate: () => set.U.tBokB.value, depth: (light, n) => shadowSize(n, light) });
+  let ph = null;
+  /** Снимок в карточку: свой кадр, свой размер, двойная чёткость. */
+  async function photo(pw = 540, phh = 720, { shot = 'photo', zoom = 1, quality = .92 } = {}) {
+    const k = 1.5, W = Math.round(pw * k), H = Math.round(phh * k), s = SHOTS[shot] || SHOTS.photo, cam = new THREE.PerspectiveCamera(s.fov, pw / phh, .08, 60);
+    { const Hd = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 }), Rf = new THREE.WebGLRenderTarget(W >> 1, H >> 1, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), out = new THREE.WebGLRenderTarget(W, H, { depthBuffer: false }), chain = post.chain(W >> 1, H >> 1); ph = { W, H, Hd, Rf, out, chain, all: [Hd, Rf, out, ...chain] }; }
+    // у карточки соотношение сторон шире экрана: фигура по высоте, платье по ширине не режем
+    const at = V(...s.at).add(fig), dir = V(...s.pos).sub(V(...s.at)).divideScalar(zoom).applyAxisAngle(Yup, rig.setYaw); cam.position.copy(at).add(dir); cam.lookAt(at); cam.updateMatrixWorld(); const U = set.U, bl = U.uFocus.value, rt0 = U.tRefl.value, px = U.uReflPx.value.clone(); U.uFocus.value = s.blur; U.tRefl.value = ph.Rf.texture; U.uReflPx.value.set(1 / ph.Rf.width, 1 / ph.Rf.height);
+    draw(cam, ph.out, ph.Hd, ph.Rf, ph.chain, true); U.uFocus.value = bl; U.tRefl.value = rt0; U.uReflPx.value.copy(px);
+    const buf = new Uint8Array(W * H * 4), me = ph; ph = null; await renderer.readRenderTargetPixelsAsync(me.out, 0, 0, W, H, buf); me.all.forEach((t) => t.dispose()); const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'), im = g.createImageData(W, H); for (let y = 0; y < H; y++) im.data.set(buf.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); g.putImageData(im, 0, 0);
+    const o = document.createElement('canvas'); o.width = pw; o.height = phh; const og = o.getContext('2d'); og.imageSmoothingQuality = 'high'; og.drawImage(c, 0, 0, pw, phh); log('event', 'photo', pw + '×' + phh); return o.toDataURL('image/jpeg', quality);
+  }
+  /** Честная цена кадра: пачка кадров с ожиданием видеокарты. Возвращает мс на кадр (минимум из трёх пачек) и счётчики. */
+  function profile(n = 30, step) {
+    const gl = renderer.getContext(), px = new Uint8Array(4), sync = () => { renderer.setRenderTarget(null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }; let best = 1e9, cpu = 1e9, tris = 0, calls = 0; sync();
+    for (let k = 0; k < 3; k++) { let c = 0; const t = performance.now(); for (let i = 0; i < n; i++) { step?.(i); const a = performance.now(); draw(camera, null, hdr, refl); tris = Math.max(tris, renderer.info.render.triangles); calls = Math.max(calls, renderer.info.render.calls); c += performance.now() - a; } sync(); best = Math.min(best, (performance.now() - t) / n); cpu = Math.min(cpu, c / n); }
+    const i = renderer.info; return { ms: +best.toFixed(2), cpu: +cpu.toFixed(2), calls, tris, programs: i.programs.length, textures: i.memory.textures, geometries: i.memory.geometries };
+  }
+
+  // ───────────── потеря контекста ─────────────
+  // браузер на это время рисует вместо холста белый лист — прячем холст и показываем на его месте картинку места
+  let veil = null;
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault(); lost = true; log('event', 'gl.lost'); const r = canvas.getBoundingClientRect(), b = canvas.offsetParent?.getBoundingClientRect() || { left: 0, top: 0 }; veil ||= document.createElement('div');
+    veil.style.cssText = `position:absolute;left:${r.left - b.left}px;top:${r.top - b.top}px;width:${r.width}px;height:${r.height}px;background:#cdb8a4 url(${asset((PLATE_OF[stage.sceneId] || 'atelier') + '.jpg')}) center/cover;filter:brightness(.8) saturate(.8);pointer-events:none;transition:opacity .35s`; canvas.after(veil); canvas.style.visibility = 'hidden';
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    // three сам заново зальёт текстуры и сетки; наши — посчитанные на видеокарте — собираем снова и опускаем качество на ступень
+    setTimeout(async () => {
+      lost = false; met = new WeakSet(); hdr = refl = null; rooms.drop(); key.shadow.map = null; shadowSize(TIERS[stage.q.tier].shadow); glass.restore(); for (const p of plates.values()) { if (p.tex) p.tex.needsUpdate = true; p.bok = null; }
+      stage.restore.forEach((f) => f()); const id = stage.sceneId || 'atelier'; targets(); for (const p of plates.values()) if (p.tex) p.bok = set.bokeh(p.tex, PLACES[p.id]?.glow ?? 1.5); for (const k of new Set([tr.from, tr.to, id])) rooms.make(k, PLACES[k]);
+      const U = set.U, a = plate(PLATE_OF[tr.from]), b = plate(PLATE_OF[tr.to]); U.tA.value = (a.tex ? a : b).tex; U.tBokA.value = (a.bok || b.bok)?.texture; U.tB.value = b.tex; U.tBokB.value = b.bok?.texture; lookDirty = true;
+      const next = { high: 'mid', mid: 'low' }[stage.q.tier]; if (next) stage.setTier(next); log('event', 'gl.restored', stage.q.tier); await warm(); canvas.style.visibility = ''; if (veil) { const v = veil; veil = null; v.style.opacity = 0; setTimeout(() => v.remove(), 400); }
+    }, 0);
+  });
+  stage.restore = [];
+
+  const rig = stage.rig = createRig(camera, () => ({ aspect: stage.w / stage.h }));
+  stage.fx = createFx(stage);
+  try { info = await (await fetch(asset('plates.json'))).json(); } catch { info = {}; }
+  reach(FIG_R, 4.4); stage.resize(w, h, dpr); await stage.setScene('atelier', { dur: 0 }); stage.update(0, performance.now() / 1000);
+  return stage;
+}
+
+/** Временный задник, если файла нет: мягкая стена, свет слева и пол по числам DESIGN.md. */
+function sketchPlate(id) {
+  const c = document.createElement('canvas'); c.width = 540; c.height = 1170; const g = c.getContext('2d'), P = { atelier: ['#f3dcc0', '#cbb1a2', '#a9774f'], garden: ['#f0c49a', '#8f9fc4', '#8c8468'], opera: ['#e8b678', '#7a4a44', '#a8755a'], ball: ['#8ea4dc', '#3a3f78', '#5a5688'], winter: ['#e6f2ff', '#a9c4e4', '#b9d2ea'] }[id] || ['#e9d3b8', '#c7a98f', '#a9774f'];
+  let l = g.createLinearGradient(0, 0, 540, 300); l.addColorStop(0, P[0]); l.addColorStop(1, P[1]); g.fillStyle = l; g.fillRect(0, 0, 540, 1170); l = g.createLinearGradient(0, 667, 0, 1170); l.addColorStop(0, P[2]); l.addColorStop(1, P[1]); g.fillStyle = l; g.fillRect(0, 667, 540, 503); return c;
+}
+
+/**
+ * Камера. Состояние хранится как «точка взгляда + расстояние + углы», поэтому переход идёт по дуге вокруг героини, а не сквозь неё.
+ * Скорость в начале перехода сохраняется: новый кадр посреди старого не дёргает.
+ * yaw именованного кадра поворачивает вместе с камерой и всё место — будто повернулась клиентка.
+ */
+function createRig(camera, view) {
+  const K = ['x', 'y', 'z', 'd', 'a', 'p', 'f', 's', 'b'];   // точка взгляда, расстояние, азимут, наклон, угол обзора, поворот места, размытие
+  const S = {}, S0 = {}, S1 = {}, W0 = {}, W = {}; const foll = V(), kick = { x: 0, v: 0 }, off = V(), at = V();
+  let t = 1, dur = .001, done = null; const wrap = (a, ref) => { while (a - ref > Math.PI) a -= Math.PI * 2; while (a - ref < -Math.PI) a += Math.PI * 2; return a; };
+  const from = (pos, tgt, fov, yaw, blur) => { const dx = pos.x - tgt.x, dy = pos.y - tgt.y, dz = pos.z - tgt.z, d = Math.hypot(dx, dy, dz); return { x: tgt.x, y: tgt.y, z: tgt.z, d, a: Math.atan2(dx, dz), p: Math.asin(clamp(dy / d, -1, 1)), f: fov, s: yaw, b: blur }; };
+  const go = (to, d) => { if (done) { const f = done; done = null; f(); } for (const k of K) { S0[k] = S[k]; W0[k] = t < 1 ? W[k] : 0; S1[k] = to[k]; } S1.a = wrap(S1.a, S0.a); S1.s = wrap(S1.s, S0.s); t = 0; dur = Math.max(.001, d); if (d <= 0) { t = 1; for (const k of K) { S[k] = S1[k]; W[k] = 0; } return Promise.resolve(); } return new Promise((r) => { done = r; }); };
+  const rig = {
+    name: 'full', obj: null, setYaw: 0, blur: .12,
+    /** Именованный кадр. yaw — поворот вокруг героини, y — сдвиг по высоте, zoom — крупнее (>1) или дальше (<1). */
+    shot(name, { dur: d = .9, yaw = 0, y = 0, zoom = 1 } = {}) {
+      const s = SHOTS[name] || SHOTS.full, tgt = V(...s.at), pos = V(...s.pos), a = yaw + (s.yaw || 0); pos.sub(tgt).divideScalar(zoom).add(tgt); const o = from(pos, tgt, s.fov, a, s.blur);
+      if (a) { tgt.applyAxisAngle(Yup, a); o.x = tgt.x; o.z = tgt.z; o.a += a; } o.y += y; rig.name = name; log('event', 'shot', name); return go(o, d);
+    },
+    free(pos, target, fov = 30, d = .9) { rig.name = 'free'; return go(from(pos, target, fov, S.s || 0, .5), d); },
+    follow(o) { rig.obj = o || null; }, nudge(k = 1) { kick.v += k * .9; },
+    update(dt, now) {
+      if (t < 1) {
+        // эрмитов сплайн от текущего положения и скорости к новому кадру с нулевой скоростью
+        t = Math.min(1, t + dt / dur); const t2 = t * t, t3 = t2 * t, h0 = 2 * t3 - 3 * t2 + 1, h1 = t3 - 2 * t2 + t, h2 = 1 - h0, g0 = (6 * t2 - 6 * t) / dur, g1 = 3 * t2 - 4 * t + 1;
+        for (const k of K) { S[k] = h0 * S0[k] + h1 * dur * W0[k] + h2 * S1[k]; W[k] = g0 * (S0[k] - S1[k]) + g1 * W0[k]; } if (t >= 1 && done) { const f = done; done = null; f(); }
+      }
+      const o = rig.obj; if (o) { o.getWorldPosition(at); foll.x = damp(foll.x, at.x, 5, dt); foll.z = damp(foll.z, at.z, 5, dt); } else { foll.x = damp(foll.x, 0, 3, dt); foll.z = damp(foll.z, 0, 3, dt); }
+      kick.v += (-150 * kick.x - 17 * kick.v) * Math.min(dt, .033); kick.x += kick.v * Math.min(dt, .033);
+      const cp = Math.cos(S.p), d = S.d * (1 - kick.x * .05); off.set(Math.sin(S.a) * cp * d, Math.sin(S.p) * d, Math.cos(S.a) * cp * d); at.set(S.x + foll.x, S.y, S.z + foll.z);
+      const bx = (Math.sin(now * .47) + .5 * Math.sin(now * .91 + 1.7)) * AIR.breath * d, by = (Math.sin(now * .62 + .6) + .4 * Math.sin(now * 1.13)) * AIR.breathY * d;
+      camera.position.copy(at).add(off); camera.position.x += bx * Math.cos(S.a); camera.position.z -= bx * Math.sin(S.a); camera.position.y = Math.max(.02, camera.position.y + by); camera.up.set(0, 1, 0); if (S.p > 1.45) camera.up.set(-Math.sin(S.a), 0, -Math.cos(S.a)); camera.lookAt(at);
+      if (Math.abs(camera.fov - S.f) > 1e-4) { camera.fov = S.f; camera.updateProjectionMatrix(); } camera.updateMatrixWorld(); rig.setYaw = S.s; rig.blur = S.b;
+    },
+  };
+  const s = SHOTS.full; Object.assign(S, from(V(...s.pos), V(...s.at), s.fov, 0, s.blur)); for (const k of K) W[k] = 0;
+  return rig;
+}
