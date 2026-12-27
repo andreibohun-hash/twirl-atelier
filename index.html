@@ -8,7 +8,7 @@
 <meta property="og:title" content="Twirl Atelier">
 <meta property="og:description" content="Сшейте платье прямо на ней — и закружите.">
 <meta property="og:url" content="https://andreibohun-hash.github.io/twirl-atelier/">
-<meta property="og:image" content="https://andreibohun-hash.github.io/twirl-atelier/share.jpg?v=5f267524">
+<meta property="og:image" content="https://andreibohun-hash.github.io/twirl-atelier/share.jpg?v=d7045c9f">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
@@ -20,7 +20,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M12 5h8l-2 8 9 14H5l9-14z' fill='%23b8506c'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="v/278baae2/src/ui.css">
+<link rel="stylesheet" href="v/4f634dd0/src/ui.css">
 <style>
 /* Кадр: портрет, на широком экране — «телефон» по центру (PROTO-BASE §2). Всё оформление интерфейса — в src/ui.css. */
 html,body{margin:0;height:100%;background:#e6d8c8;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;
@@ -30,10 +30,19 @@ html,body{margin:0;height:100%;background:#e6d8c8;overflow:hidden;overscroll-beh
 @media (min-width:500px) and (min-height:700px){ body{display:grid;place-items:center} #frame{border-radius:34px;box-shadow:0 18px 60px rgba(60,33,64,.28)} }
 #cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:0}
 #ui{position:absolute;inset:0;pointer-events:none}
-#fail{position:absolute;inset:0;z-index:99;background:#f3e9dd;display:none;place-items:center;text-align:center;padding:32px;color:#3b2140;font:16px/1.45 Georgia,serif}
+/* Картинка пропала или мастерская не открылась: лист поверх всего, игра под ним стоит (src/rescue.js) */
+#lost{position:absolute;inset:0;z-index:99;display:grid;place-content:center;justify-items:center;gap:14px;padding:36px;text-align:center;color:#2f1a35;touch-action:none;
+  background:linear-gradient(rgba(252,247,238,.72),rgba(252,247,238,.72)),#fcf7ee url(a/2ee56c06/ui/paper.webp) center/320px;animation:lost .32s ease-out both}
+#lost[hidden]{display:none} #lost::before{content:"";position:absolute;inset:10px;border:1px solid rgba(176,141,79,.62);border-radius:22px;pointer-events:none}
+#lost svg{width:92px;height:92px;fill:none;stroke:#3b2140;stroke-width:2;stroke-linecap:round;animation:lost-turn 2.6s linear infinite} #lost.stuck svg{animation-play-state:paused}
+#lost h2{margin:8px 0 0;font:600 32px/1.05 "Cormorant",Georgia,serif} #lost p{margin:0;max-width:260px;font:500 15px/1.4 "Manrope",system-ui,sans-serif;color:#6d5870} #lost small{font:500 11px/1.4 "Manrope",system-ui,sans-serif;color:#a08f9c;max-width:280px;overflow-wrap:anywhere}
+#lost p:empty,#lost small:empty,#lost button[hidden]{display:none}
+#lost button{margin-top:12px;min-width:212px;height:58px;padding:0 34px 3px;border:0;border-radius:29px;color:#fdf2dd;font:600 24px/1 "Cormorant",Georgia,serif;cursor:pointer;touch-action:manipulation;-webkit-appearance:none;
+  background:linear-gradient(180deg,#5d3a66 0,#432649 34%,#341b3a 100%);box-shadow:inset 0 1px 0 rgba(255,236,214,.24),0 10px 20px -9px rgba(59,33,64,.62)} #lost button:active{transform:scale(.955)} #lost button:disabled{opacity:.55}
+@keyframes lost{from{transform:translateY(14px)}} @keyframes lost-turn{to{transform:rotate(360deg)}}
 </style>
 <script>window.__ready = false; /* true — когда игра нарисовала первый кадр: по этому флагу ждут съёмка и проверка ссылки */</script>
-<script data-assets="a/4be6e827/">
+<script data-assets="a/2ee56c06/">
 /* Самое тяжёлое просим сразу, пока едут модули: клиентку титула и мастерскую. Забирает их src/load.js. */
 (function (A) {
   var who = 'iris', E = window.TWIRL_EARLY = {}; try { var a = JSON.parse(localStorage.getItem('twirl-atelier.v1')).album; who = a[a.length - 1].client || who; } catch (e) { /* первый раз */ }
@@ -41,69 +50,80 @@ html,body{margin:0;height:100%;background:#e6d8c8;overflow:hidden;overscroll-beh
 })(document.currentScript.dataset.assets);
 </script>
 <script type="importmap">{ "imports": { "three": "./n/2e9d42f1/three.module.min.js", "three/addons/": "./n/2e9d42f1/addons/" } }</script>
-<script>window.TWIRL_BUILD = "27.12 12:19 · 278baa";</script>
-<link rel="modulepreload" href="v/278baae2/src/main.js">
-<link rel="modulepreload" href="v/278baae2/src/load.js">
-<link rel="modulepreload" href="v/278baae2/src/stage.js">
+<script>window.TWIRL_BUILD = "27.12 16:21 · 4f634d";</script>
+<link rel="modulepreload" href="v/4f634dd0/src/main.js">
+<link rel="modulepreload" href="v/4f634dd0/src/load.js">
+<link rel="modulepreload" href="v/4f634dd0/src/stage.js">
 <link rel="modulepreload" href="n/2e9d42f1/three.module.min.js">
 <link rel="modulepreload" href="n/2e9d42f1/three.core.min.js">
-<link rel="modulepreload" href="v/278baae2/src/util.js">
-<link rel="modulepreload" href="v/278baae2/src/fx.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/set.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/places.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/env.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/post.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/thin.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/glass.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/prove.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/fabric.js">
-<link rel="modulepreload" href="v/278baae2/src/materials.js">
+<link rel="modulepreload" href="v/4f634dd0/src/util.js">
+<link rel="modulepreload" href="v/4f634dd0/src/fx.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/set.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/places.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/env.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/post.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/thin.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/glass.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/prove.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/fabric.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/rungs.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/ledger.js">
+<link rel="modulepreload" href="v/4f634dd0/src/materials.js">
 <link rel="modulepreload" href="n/2e9d42f1/addons/loaders/GLTFLoader.js">
 <link rel="modulepreload" href="n/2e9d42f1/addons/utils/BufferGeometryUtils.js">
 <link rel="modulepreload" href="n/2e9d42f1/addons/utils/SkeletonUtils.js">
-<link rel="modulepreload" href="v/278baae2/src/data.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/worn.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/accent.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/swatch.js">
-<link rel="modulepreload" href="v/278baae2/src/shaders/bolt.js">
-<link rel="modulepreload" href="v/278baae2/src/heroine.js">
-<link rel="modulepreload" href="v/278baae2/src/garment-form.js">
-<link rel="modulepreload" href="v/278baae2/src/garment.js">
-<link rel="modulepreload" href="v/278baae2/src/garment-cut.js">
-<link rel="modulepreload" href="v/278baae2/src/garment-body.js">
-<link rel="modulepreload" href="v/278baae2/src/cloth.js">
-<link rel="modulepreload" href="v/278baae2/src/garment-surface.js">
-<link rel="modulepreload" href="v/278baae2/src/garment-skirt.js">
-<link rel="modulepreload" href="v/278baae2/src/garment-tier.js">
-<link rel="modulepreload" href="v/278baae2/src/garment-stitch.js">
-<link rel="modulepreload" href="v/278baae2/src/garment-bodice.js">
-<link rel="modulepreload" href="v/278baae2/src/garment-trim.js">
-<link rel="modulepreload" href="v/278baae2/src/garment-pipe.js">
-<link rel="modulepreload" href="v/278baae2/src/ui.js">
-<link rel="modulepreload" href="v/278baae2/src/audio.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/fabric.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/twirl.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/turns.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/shape.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/cut.js">
-<link rel="modulepreload" href="v/278baae2/src/craft.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/offcut.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/handkit.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/sew.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/machine.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/decor.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/reveal.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/snap.js">
-<link rel="modulepreload" href="v/278baae2/src/steps/show.js">
-<link rel="modulepreload" href="v/278baae2/src/core.js">
-<link rel="modulepreload" href="v/278baae2/src/gazette.js">
+<link rel="modulepreload" href="v/4f634dd0/src/data.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/worn.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/accent.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/swatch.js">
+<link rel="modulepreload" href="v/4f634dd0/src/shaders/bolt.js">
+<link rel="modulepreload" href="v/4f634dd0/src/heroine.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment-form.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment-cut.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment-body.js">
+<link rel="modulepreload" href="v/4f634dd0/src/cloth.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment-surface.js">
+<link rel="modulepreload" href="v/4f634dd0/src/surface-simd.js">
+<link rel="modulepreload" href="v/4f634dd0/src/simd.js">
+<link rel="modulepreload" href="v/4f634dd0/src/cloth-simd.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment-skirt.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment-tier.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment-stitch.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment-bodice.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment-trim.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment-pipe.js">
+<link rel="modulepreload" href="v/4f634dd0/src/garment-shed.js">
+<link rel="modulepreload" href="v/4f634dd0/src/ui.js">
+<link rel="modulepreload" href="v/4f634dd0/src/audio.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/fabric.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/twirl.js">
+<link rel="modulepreload" href="v/4f634dd0/src/coach.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/turns.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/shape.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/cut.js">
+<link rel="modulepreload" href="v/4f634dd0/src/craft.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/offcut.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/handkit.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/sew.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/machine.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/decor.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/reveal.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/snap.js">
+<link rel="modulepreload" href="v/4f634dd0/src/steps/show.js">
+<link rel="modulepreload" href="v/4f634dd0/src/core.js">
+<link rel="modulepreload" href="v/4f634dd0/src/gazette.js">
+<link rel="modulepreload" href="v/4f634dd0/src/frame.js">
+<link rel="modulepreload" href="v/4f634dd0/src/pace.js">
+<link rel="modulepreload" href="v/4f634dd0/src/meter.js">
+<link rel="modulepreload" href="v/4f634dd0/src/rescue.js">
 </head>
 <body>
 <div id="frame">
   <canvas id="cv" tabindex="0"></canvas>
   <div id="ui"></div>
-  <div id="fail"></div>
+  <div id="lost" role="alertdialog" hidden><svg viewBox="0 0 92 92" aria-hidden="true"><path d="M78 46A32 32 0 1 1 46 14" stroke-dasharray="6 7"/><path d="M46 14l24-3" stroke="#b08d4f" stroke-width="3"/><path d="M64.6 11.4l3-.4" stroke="#fcf7ee" stroke-width="1.2"/></svg><h2>The atelier did not open</h2><p>Check your connection and try again</p><small></small><button type="button" onclick="location.reload()">Open again</button></div>
 </div>
-<script type="module" src="v/278baae2/src/main.js"></script>
+<script type="module" src="v/4f634dd0/src/main.js" onerror="var r=/^(ru|be|uk|kk)/i.test(navigator.language),e=document.getElementById('lost');if(r){e.children[1].textContent='Мастерская не открылась';e.children[2].textContent='Проверьте связь и попробуйте ещё раз';e.children[4].textContent='Открыть ещё раз'}e.classList.add('stuck');e.hidden=false"></script>
 </body>
 </html>
