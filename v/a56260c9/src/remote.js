@@ -65,10 +65,11 @@ export function applyRemote(sdk) {
 
   const ease = decimal(pf => pf.config.get("hands_forgiveness", 1.0), 0.6, 1.6); // Общий множитель допусков реза и шва. Больше — легче.
   const blade = decimal(pf => pf.config.get("cut_tolerance_mm", 1.2), 0.6, 2.4); // Идеальный рез, отклонение от линии в мм до множителя.
+  CFG.feel.grip.lane = integer(pf => pf.config.get("cut_lane_px", 24), 18, 32); // Половина ширины дорожки под палец на раскрое, px. На ней рез ровный.
   const needle = decimal(pf => pf.config.get("seam_tolerance_mm", 1.5), 0.75, 3); // Идеальный шов, отклонение в мм до множителя.
   const rate = decimal(pf => pf.config.get("sew_stitches_per_sec", 5.6), 3, 8); // Темп на изгибе, стежков в секунду. На прямой быстрее.
-  CFG.hand.cut[0] = integer(pf => pf.config.get("cut_score_from_pct", 60), 20, 75) / 100; // Точность реза, с которой растёт оценка, %.
-  CFG.hand.cut[1] = integer(pf => pf.config.get("cut_score_full_pct", 95), 80, 100) / 100; // Точность реза для полной оценки, %.
+  CFG.hand.cut[0] = integer(pf => pf.config.get("cut_score_from_pct", 76), 20, 79) / 100; // Точность реза, с которой растёт оценка, %.
+  CFG.hand.cut[1] = integer(pf => pf.config.get("cut_score_full_pct", 97), 80, 100) / 100; // Точность реза для полной оценки, %.
   CFG.hand.seam[0] = integer(pf => pf.config.get("seam_score_from_pct", 45), 15, 65) / 100; // Точность шва, с которой растёт оценка, %.
   CFG.hand.seam[1] = integer(pf => pf.config.get("seam_score_full_pct", 93), 75, 100) / 100; // Точность шва для полной оценки, %.
   CFG.words[0] = integer(pf => pf.config.get("hands_almost_pct", 30), 5, 49) / 100; // «Почти» на шкале оценки работы, %.
@@ -79,6 +80,8 @@ export function applyRemote(sdk) {
   CFG.show.first.bonus = integer(pf => pf.config.get("first_show_bonus_coins", 40), 0, 300); // Первый показ, доплата за образы, максимум.
   CFG.show.later.fee = integer(pf => pf.config.get("show_fee_coins", 170), 1, 500); // Следующие показы, гарантированный гонорар.
   CFG.show.later.bonus = integer(pf => pf.config.get("show_bonus_coins", 60), 0, 300); // Следующие показы, доплата за образы, максимум.
+  CFG.show.hearts[0] = integer(pf => pf.config.get("first_show_prize_hearts", 1), 1, 3); // Первый показ, сколько сердец зала открывают приз.
+  CFG.show.hearts[1] = integer(pf => pf.config.get("show_prize_hearts", 2), 1, 3); // Следующие показы, сколько сердец зала открывают приз.
 
   CFG.lessons.mailAfter = integer(pf => pf.config.get("mail_unlock_level", 5), 1, 50) - 1; // Первое утро с двумя письмами.
   CFG.lessons.shop = integer(pf => pf.config.get("shop_unlock_level", 3), 1, 50); // Открыть ценники на полке.
@@ -103,7 +106,7 @@ export function applyRemote(sdk) {
   goods.get('chiffon_peony').price = integer(pf => pf.config.get("chiffon_peony_price", 200), 1, 2000); // Шифон «Пион».
   goods.get('satin_crane').price = integer(pf => pf.config.get("satin_crane_price", 400), 1, 2000); // Атлас «Журавли».
   goods.get('velvet_stars').price = integer(pf => pf.config.get("velvet_stars_price", 235), 1, 2000); // Бархат «Созвездия».
-  goods.get('sequin_fan').price = integer(pf => pf.config.get("sequin_fan_price", 760), 1, 2000); // Пайетки «Веер».
+  goods.get('sequin_fan').price = integer(pf => pf.config.get("sequin_fan_price", 830), 1, 2000); // Пайетки «Веер».
 
   goods.get('ruffle_self').price = integer(pf => pf.config.get("ruffle_self_price", 90), 1, 2000); // Оборка.
   goods.get('lace_flora').price = integer(pf => pf.config.get("lace_flora_price", 100), 1, 2000); // Кружево «Флора».
@@ -114,7 +117,7 @@ export function applyRemote(sdk) {
 
   goods.get('bow_long').price = integer(pf => pf.config.get("bow_long_price", 160), 1, 2000); // Бант с лентами.
   goods.get('pearl_cluster').price = integer(pf => pf.config.get("pearl_cluster_price", 60), 1, 2000); // Гроздь жемчуга.
-  goods.get('peony').price = integer(pf => pf.config.get("peony_price", 840), 1, 2000); // Пион.
+  goods.get('peony').price = integer(pf => pf.config.get("peony_price", 1020), 1, 2000); // Пион.
   goods.get('butterfly').price = integer(pf => pf.config.get("butterfly_price", 410), 1, 2000); // Бабочка.
   goods.get('brooch_star').price = integer(pf => pf.config.get("brooch_star_price", 880), 1, 2000); // Брошь-звезда.
 

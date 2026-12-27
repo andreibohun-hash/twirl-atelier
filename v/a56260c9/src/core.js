@@ -65,7 +65,7 @@ export const CFG = {
     min: 2, ideal: 5, max: 11,  // Украшения и полные ленты: оптимум 2–5, перегруз с 11.
     color: .44, fabric: .22, decor: .34, // Веса трёх составляющих wow.
   },
-  hand: { cut: [.60, .95], seam: [.45, .93] }, // От небрежной работы до ровной по шкале каждого шага.
+  hand: { cut: [.76, .97], seam: [.45, .93] }, // От небрежной работы до ровной по шкале каждого шага.
   words: [.30, .85],             // Пороги «почти» и «ровно» на общей шкале качества.
   weights: { wish: .5, cut: .25, seam: .25 }, // Доля каждой части в сердечках.
   stars: [.55, .85],             // Для совместимости с карточками первой версии.
@@ -91,6 +91,8 @@ export const CFG = {
     first: { fee: 115, bonus: 40 }, // Первый гонорар покрывает дорогую отделку, не заменяя заказы.
     later: { fee: 170, bonus: 60 }, // После восьмого платья действует полная ставка.
     fit: .6,                    // Остальные 40% — яркость образа.
+    hearts: [1, 2],             // Столько сердец зала из трёх открывают приз на первом показе и на следующих. Не хватило — приз ждёт.
+    prize: 300,                 // Со второго показа приз не дороже этого: самые дорогие вещи остаются мечтой.
     wow: [.33, .8],             // От гладкой однотонной ткани до выразительного сочетания.
     // В каждой строке по слову с каждой оси. После пары показов меняем оси у клиенток.
     themes: [
@@ -586,6 +588,7 @@ export function migrate(raw) {
 }
 
 export function unlocked(save, order) {
+  if (order?.show) return new Set(items.keys());      // на показ ателье даёт любую вещь
   const have = new Set(save.unlockAll ? items.keys() : [...save.opened, ...guaranteed(save), ...(save.loan || [])]);
   // Если дарительницу пропустили, рулон из короткого урока всё равно можно
   // использовать в этом заказе. Заказ и подарок в прогрессе не засчитываются.
@@ -1089,7 +1092,7 @@ export function sampleDress(order, { showcase = false, previous = false } = {}) 
     pin('gem_drop', 0, .2, '#4e72ba');
   }
   if (order.turn === 'guess') d.guess = { hit: [...order.wishes], told: [] };
-  d.craft = { cut: .96, seam: .94 };
+  d.craft = { cut: .98, seam: .94 };
   return dowry(order, d);
 }
 
@@ -1630,35 +1633,50 @@ function showTargets(save, previous = false, every = CFG.show.every) {
   return missing.map(slot => slot.exit);
 }
 
-// Примерочная может вернуть как платья самих карточек, так и их копии.
+// Приз ближайшего показа и сколько сердец он стоит: { id, hearts }. Известен заранее. Обещанное заказами не дарим.
+// Первый раз — самая дорогая ткань, дальше самая дорогая вещь из посильных. null — закрытого не осталось.
+export function prize(save) {
+  const have = unlocked({ ...save, loan: undefined }), first = !save.shows, { hearts, prize: top } = CFG.show;
+  const left = (first ? FABRICS : [...items.values()]).filter(x => x.price > 0 && !have.has(x.id) && !gifts.has(x.id)).sort((a, b) => b.price - a.price);
+  const best = first ? left[0] : left.find(x => x.price <= top) ?? left.at(-1);
+  return best ? { id: best.id, hearts: hearts[first ? 0 : 1] } : null;
+}
+
+// Костюмерная показа: взять можно любую вещь, и сперва лежит то, что тянет платье к слову выхода, за ним — самое нарядное.
+export function wardrobe(save, { client, wish }, dress) {
+  const order = { id: 'show-' + wish, client, wishes: [wish], scene: 'runway', show: true };
+  const have = unlocked({ ...save, loan: undefined }), near = advice(dress, order, wish, 'decor', unlocked(save, order)).now.slice(0, 3);
+  const rest = ornaments.map(x => x.id).filter(id => !near.includes(id)).sort((a, b) => have.has(a) - have.has(b) || items.get(b).price - items.get(a).price);
+  return { ...order, shelf: { decor: [...near, ...rest] } };
+}
+
+// Примерочная возвращает платья карточек, их копии или те же платья, украшенные для показа.
 function albumCard(album, dress) {
   const match = album.find(a => a.dress === dress);
   if (match || !validDress(dress)) return match;
-  const key = JSON.stringify(snapshot(dress));
-  return album.find(a => a.dress.seed === dress.seed && JSON.stringify(snapshot(a.dress)) === key);
+  const base = d => JSON.stringify({ ...snapshot(d), trims: [], decor: [] }), key = base(dress);
+  return album.find(a => a.dress.seed === dress.seed && base(a.dress) === key);
 }
 
 export function finishShow(save, dresses) {
   const { n, left, exits } = show(save);
-  const skip = { save, got: exits.map(() => 0), total: 0, coins: 0, opened: [] };
+  const skip = { save, got: exits.map(() => 0), hearts: 0, total: 0, coins: 0, opened: [] };
   if (left || !Array.isArray(dresses) || dresses.length !== exits.length) return skip;
   const cards = exits.map((_, i) => albumCard(save.album, dresses[i]));
   if (cards.includes(undefined) || new Set(cards).size !== cards.length) return skip;
 
   const cfg = CFG.show, [lo, hi] = cfg.wow;
-  const looks = cards.map(a => traits(a.dress));
+  const looks = cards.map((a, i) => traits(a.dress === dresses[i] ? a.dress : snapshot(dresses[i])));
   const got = exits.map(({ wish }, i) => fitMood(looks[i].mood, WISHES[wish]).got);
   const total = looks.reduce((sum, t, i) =>
     sum + cfg.fit * got[i] + (1 - cfg.fit) * clamp((t.wow - lo) / (hi - lo)), 0) / looks.length;
   const { fee, bonus } = n === 1 ? cfg.first : cfg.later;
   const coins = fee + Math.round(bonus * total);
-  const have = unlocked(save);
-  const gift = n === 1 && FABRICS.filter(f => !have.has(f.id) && !ORDERS.some(o => o.opens.includes(f.id)))
-    .sort((a, b) => b.price - a.price)[0];
-  const opened = gift ? [gift.id] : [];
+  const hearts = got.reduce((sum, x) => sum + x, 0), aim = prize(save);
+  const opened = aim && hearts >= aim.hearts ? [aim.id] : [];
   const next = { ...save, shows: n, lastShow: count(save), coins: save.coins + coins, opened: [...save.opened, ...opened] };
   if (CFG.show.every === 3) next.showMin = 3;
-  return { save: next, got, total, coins, opened };
+  return { save: next, got, hearts, total, coins, opened };
 }
 
 /* КОНЕЦ ЯДРА */

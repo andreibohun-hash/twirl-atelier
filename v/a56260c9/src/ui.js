@@ -141,9 +141,9 @@ const TEXT = {
   inFabric: { ru: 'среди тканей',             en: 'among the fabrics' },
   inDecor:  { ru: 'среди отделки',            en: 'among the trims' },
   forShow:  { ru: 'Подойдёт для показа',      en: 'Good for the show' },
-  toGala1:  { ru: 'Ещё одно платье — и показ!', en: 'One more dress — then the show!' },
-  toGala:   { ru: 'Ещё {1} платья — и показ!', en: '{1} more dresses — then the show!' },
-  toGala5:  { ru: 'Ещё {1} платьев — и показ!', en: '{1} more dresses — then the show!' },
+  toGala1:  { ru: 'Ещё одно платье — и показ с призом!', en: 'One more dress — then the show and a prize!' },
+  toGala:   { ru: 'Ещё {1} платья — и показ с призом!', en: '{1} more dresses — then the show and a prize!' },
+  toGala5:  { ru: 'Ещё {1} платьев — и показ с призом!', en: '{1} more dresses — then the show and a prize!' },
   eve:      { ru: 'Завтра\nпоказ',             en: 'Tomorrow:\nthe show' },
   have:     { ru: 'Уже в альбоме',            en: 'In your album' },
   almost:   { ru: 'Почти',                    en: 'Almost' },
@@ -153,7 +153,11 @@ const TEXT = {
   toShow:   { ru: 'на показ ателье',          en: 'to the atelier show' },
   issue:    { ru: '№ {1}',                    en: 'No. {1}' },
   show:     { ru: 'Показ ателье',             en: 'The atelier show' },
-  cast:     { ru: 'Выбери каждой платье из\u00a0альбома', en: 'Pick one of your dresses for\u00a0each' },
+  cast:     { ru: 'Подбери каждой наряд в\u00a0тему\u00a0— зал ответит сердцем', en: 'Dress each to her theme and\u00a0win a\u00a0heart from the\u00a0crowd' },
+  prize:    { ru: 'Приз показа',              en: 'Show prize' },
+  per:      { ru: 'за',                       en: 'for' },
+  waits:    { ru: 'Приз ждёт\nследующего показа', en: 'The prize waits\nfor the next show' },
+  yours:    { ru: 'Приз твой!',               en: 'The prize is yours!' },
   dress:    { ru: 'Собрать показ',            en: 'Style the show' },
   save:     { ru: 'Сохранить',                en: 'Save' },
   trim:     { ru: 'Подрезать заново',         en: 'Trim again' },
@@ -200,6 +204,8 @@ const UI = {
   close: 24,        // мс: столько ждём следующий экран, прежде чем закрыть отвеченный
   hold: 250,        // мс: ответ дан, а шаг ещё собирается дольше этого — по нажатой кнопке бежит строчка
   curtain: 620,     // мс: ход занавеса в одну сторону
+  rush: 3.4,        // во столько раз живее — после касания
+  hop: 320,         // мс: сцена идёт сама дольше этого — в углу ▸▸
   table: ['cut', 'sew'],   // шаги на столе и у машинки: под прогрессом ткань, ему нужна подложка
   ask: 4200,          // мс: столько ценник ждёт второго касания
   refuse: 460,        // мс: искра от печати летит к медали, о которой забыли
@@ -271,6 +277,7 @@ const UI = {
     w: 350, h: 230, at: .57, lean: -1.6,   // px·K: конверт · где его середина, доля высоты экрана · градусы
     seal: [.5, .697], // где печать, доли конверта: на острие клапана
     flap: [110, 170, 230],   // мс: сургуч треснул · клапан складывается к сгибу · откидывается подкладкой вверх; письмо выходит следом
+    begin: 60,        // мс: печать ломают — мир начал собираться за письмом (main.js, fresh)
     open: 380,        // мс: на столько дольше ждёт само письмо
     small: [.86, .92],       // письмо у кармана и над ним: уже конверта, пока не вышло
     dust: 7,          // пылинок в луче
@@ -374,6 +381,7 @@ export const ICONS = {
   bow: '<path d="M10.4 10.6C7.6 6.6 4.2 5.4 3.6 7c-.6 1.8-.6 5.4 0 7.2.6 1.6 4-.2 6.8-3.6M13.6 10.6c2.8-4 6.2-5.2 6.8-3.6.6 1.8.6 5.4 0 7.2-.6 1.6-4-.2-6.8-3.6"/><rect x="10.2" y="8.8" width="3.6" height="4" rx="1.3"/><path d="M11 12.8l-3 6.4M13 12.8l3 6.4"/>',
   rose: '<circle cx="12" cy="12" r="8.2"/><path d="M12 12.2c-.2-1.6 2.6-1.6 2.6.6 0 2.8-5.4 2.8-5.4-.8 0-4.2 7.4-4.4 7.8.6"/><path d="M7 7.6c-1.8 5 .8 9.6 6 9.8"/>',
   heart: `<path d="${HEART}"/>`, star: `<path d="${STAR}"/>`,
+  skip: '<path d="M4.2 6.2l7.4 5.8-7.4 5.8zM12.6 6.2l7.4 5.8-7.4 5.8z"/>',
 };
 /** Платье-значок по DRESS.shape: силуэты для чипов совпадают с тем, что увидят на фигуре. part — чем подсветить: 'bodice' | 'skirt' | 'sleeve' | 'over'. */
 export function dressIcon(s = {}, part = null) {
@@ -854,7 +862,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     const x = anim(e, [{ transform: 'scale(.3)', easing: EASE.back }, { transform: 'scale(1)', offset: a }, { transform: 'scale(1)', offset: z, easing: EASE.in }, { transform: 'scale(.3)' }], all, { easing: 'linear' }); x.onfinish = () => e.remove(); setTimeout(() => e.remove(), all + 400);
   }
   function steps(k, n = 6, ids) {
-    if (k == null) { hud.steps.hidden = true; N.k = N.id = null; verdict(null); ushered(); return; }
+    if (k == null) { hud.steps.hidden = true; N.k = ids ? n : null; N.id = ids?.[n] || null; if (ids) N.ids = ids; verdict(null); ushered(); return; }      // показ: бусин нет, но ярлык знает, что за примеркой идут украшения — steps(null, -1 | 0, ['decor'])
     const way = ids || KEYS, key = way.join() + n; N.ids = way; if (N.key !== key) { N.key = key; hud.steps.innerHTML = '<i class="line"></i><i class="yarn"></i>' + '<b></b>'.repeat(n) + '<svg class="pin" viewBox="0 0 34 10"><path d="M1 5C1 3.2 3 2.4 5.4 2.4 14 2.4 24 4 33.4 5 24 6 14 7.6 5.4 7.6 3 7.6 1 6.8 1 5z" fill="url(#ta-pin)"/><path d="M4 5h4.6" stroke="#fbf6ec" stroke-width="1.7" stroke-linecap="round"/><defs><linearGradient id="ta-pin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4dfae"/><stop offset=".5" stop-color="#c79b4b"/><stop offset="1" stop-color="#7d5a24"/></linearGradient></defs></svg>'; [...hud.steps.querySelectorAll('b')].forEach((b, i) => b.style.setProperty('--i', n > 1 ? i / (n - 1) : 0)); }
     if (held) dropLetter(); const first = N.k == null, moved = N.k !== k; N.k = k; N.id = way[k] || null; if (moved) { hud.steps.querySelector('.parts')?.remove(); verdict(null); ushered(greeted); greeted = false; if (UI.table.includes(N.id) && !linen) setTimeout(() => { for (const x of ['cut', 'seam']) for (const word of [0, 2]) drawTrace(x, { q: .5, word, w: 60, h: 24 }); }, 900); }   // первый лоскут рисуется втрое дольше остальных: пусть это случится, пока ткань только ложится на стол
     hud.steps.hidden = false; hud.steps.classList.toggle('slat', UI.table.includes(N.id)); hud.steps.setAttribute('role', 'img'); hud.steps.setAttribute('aria-label', `${T(TEXT.step)} ${Math.min(k + 1, n)} / ${n}`);
@@ -1311,6 +1319,36 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     me.answer = (got) => { if (me.off) return; if (got > 0) m.set(got, true); else sway(m, 14); }; return me;
   }
 
+  // ───────────────────────────── показ: приз ─────────────────────────────
+  let cup = null;
+  /** Приз показа под катушкой: вещь и столько пустых сердец, сколько она стоит. Набрались — вещь твоя. null — убрать.
+   *  → { el, set(сколько сердец, loud) → приз взят этим разом, next() — куда лететь сердцу, show(видно) } */
+  function prize(aim) {
+    if (cup) { const { el } = cup; cup = null; const a = anim(el, [{ transform: 'none', opacity: 1 }, { transform: 'translateX(40px)', opacity: 0 }], 220, { easing: EASE.in, fill: 'forwards' }); if (a) a.onfinish = a.oncancel = () => el.remove(); else el.remove(); }
+    if (!aim) return null; const list = Array.from({ length: aim.hearts }, () => heart()), g = gift(aim.id), el = box('cup', g, box('cup-hearts', ...list)); let got = 0; el.setAttribute('role', 'status'); g.append(h('i', 'cup-ok', svg('check')));
+    const name = () => el.setAttribute('aria-label', T(TEXT.prize) + ': ' + T(item(aim.id)?.name) + '. ' + got + ' / ' + aim.hearts); L.hud.append(el); name(); anim(el, [{ transform: 'translateX(60px)', opacity: 0 }, { transform: 'none', opacity: 1 }], 380, { easing: EASE.back });
+    return (cup = {
+      el, next: () => list[Math.min(list.length - 1, Math.floor(got))], show(on) { el.classList.toggle('off', !on); },
+      set(v, loud = false) {
+        const was = got; got = v; name(); list.forEach((x, i) => { const k = clamp(v - i), up = k > clamp(was - i); x.set(k); if (up) anim(x, [{ transform: 'scale(1)' }, { transform: 'scale(1.5)' }, { transform: 'none' }], loud ? 460 : 260, { easing: EASE.back }); });
+        const won = v >= aim.hearts, now = won && !el.classList.contains('won'); el.classList.toggle('won', won); if (!now) return false; anim(g, [{ transform: 'none' }, { transform: `scale(${loud ? 1.42 : 1.16}) rotate(-7deg)` }, { transform: 'scale(.95) rotate(3deg)' }, { transform: 'none' }], loud ? 720 : 340, { easing: 'ease-out' });
+        if (loud) { snd('unlock'); buzz('big'); toast(TEXT.yours); } return loud;
+      },
+    });
+  }
+
+  // ───────────────────────────── касание торопит ─────────────────────────────
+  const rushes = new Set(); let hop = null, hopT = 0;
+  /** Доиграть то, что движется само: занавес, вскрытие письма. → было ли что. */
+  function rush() { const l = [...rushes]; for (const f of l) f(); return l.length > 0; }
+  /** fn торопит то, что сейчас началось; ms — столько оно идёт само. → больше не торопить. */
+  function quicken(fn, ms = 0) { rushes.add(fn); const off = () => rushes.delete(fn); if (ms) setTimeout(off, ms); return off; }
+  /** ▸▸ в углу: сцена идёт сама, касание где угодно её пропускает. Короткую не метим. */
+  function skip(on) {
+    clearTimeout(hopT); if (!on) { const e = hop; hop = null; if (e) { const a = anim(e, [{ opacity: 1 }, { opacity: 0 }], 140, { easing: 'linear', fill: 'forwards' }); if (a) a.onfinish = a.oncancel = () => e.remove(); else e.remove(); } return; }
+    if (!hop) hopT = setTimeout(() => { hop = h('i', 'hop', svg('skip')); L.next.append(hop); anim(hop, [{ opacity: 0, transform: 'translateX(-10px)' }, { opacity: 1, transform: 'none' }], 240); }, UI.hop);
+  }
+
   // ───────────────────────────── реплика, тост, рука-призрак ─────────────────────────────
   let bubbleT = 0, toastT = 0;
   /** Сжать абзац до самой длинной строки: иначе перенос оставляет справа пустое поле. */
@@ -1556,7 +1594,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
         if (phase === 'read' || phase === 'again') { buzz('tick'); toMail(); } else if (phase === 'pick' && P && tapped - at > M.deaf && to.closest('.gz')) { buzz('tick'); toPaper(); } else if (phase === 'pick' && ui.coach?.id !== 'mail') { hush(); nod(); }
       }
       function pick(i) {
-        if (phase === 'again') return toMail(); const t = performance.now(), drum = t - tapped < M.drum; tapped = t; if (phase !== 'pick' || t - at < M.deaf || drum) return false; phase = 'gone'; clearTimeout(nodT); if (lesson()) { ui.learn.done('mail'); ui.coach?.done?.('mail'); } hush(); if (invite) { log('event', 'letter', 'show'); open1(mail, inviteCard(invite.exits, () => answer(pg, 'show')), e, after); return; } log('event', 'letter', list[i].order.id);
+        if (phase === 'again') return toMail(); const t = performance.now(), drum = t - tapped < M.drum; tapped = t; if (phase !== 'pick' || t - at < M.deaf || drum) return false; phase = 'gone'; clearTimeout(nodT); if (lesson()) { ui.learn.done('mail'); ui.coach?.done?.('mail'); } hush(); if (invite) { log('event', 'letter', 'show'); open1(mail, inviteCard(invite.exits, invite.prize, () => answer(pg, 'show')), e, after); return; } log('event', 'letter', list[i].order.id);
         unseal(mail, i, list[i], after); after(still.matches ? 0 : M.answer, () => answer(pg, i));
       }
       const print = () => list.forEach((x) => x.scrap?.print()); if (P) P.landed.then(print); else after(M.rise, print);                  // вырезка печатается, когда полоса уже лежит: полёт не цепляется
@@ -1567,11 +1605,11 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
       };
     },
     /** Афиша показа: снимки слетают из ряда в окна по одному, в такт, потом заголовок и печать. Касание мимо кнопок — сразу всё. */
-    poster(pg, { photos = [], exits = [], dresses = [], page = {}, coins: gain = 0, opened = [] }) {
+    poster(pg, { waits = null, photos = [], exits = [], dresses = [], page = {}, coins: gain = 0, opened = [] }) {
       const e = pg.el, P = UI.poster, B = BILL, U = (v) => `calc(var(--u)*${+v.toFixed(2)})`, lay = (x, a) => Object.assign(x.style, { left: U(a.x), top: U(a.y), width: U(a.w), height: U(a.h) }), born = performance.now();
       const words = { names: [0, 1, 2].map((i) => T(byId(CLIENTS, exits[i]?.client)?.name) || ''), head: T(page.head || TEXT.show), sub: T(page.sub || {}) || '', over: T(TEXT.show) + ' · ' + dayOf(page.no) };
       const hall = box('bl-hall', h('canvas'), h('i'), h('i')), face = h('div', 'bl-face'), furl = box('bl-furl', face), roll = h('i', 'bl-roll'), bill = box('bl', furl, roll), tag = gain ? box('tag', h('span', 'ico', COIN), text('b', 'num', '+' + gain)) : null; if (tag) bill.append(tag); bill.setAttribute('role', 'img'); bill.setAttribute('aria-label', [words.head, words.sub, words.names.join(', ')].join(' '));
-      const gift = opened.length ? box('bl-gift', text('p', 'cap2', twoLines(T(TEXT.opened))), ...opened.slice(0, 2).map((id) => box('good', swatch(id), text('span', '', twoLines(T(item(id)?.name)))))) : null, keep = saver(pg, 'twirl-atelier-show.jpg', 'poster', () => kit && billWhole(kit)), room = box('bl-room', bill), foot = box('foot', mainBtn(T(TEXT.next), () => answer(pg, 'next')), keep.el);
+      const gift = opened.length ? box('bl-gift', text('p', 'cap2', twoLines(T(TEXT.opened))), ...opened.slice(0, 2).map((id) => box('good', swatch(id), text('span', '', twoLines(T(item(id)?.name)))))) : waits ? box('bl-gift bl-wait', text('p', 'cap2', T(TEXT.waits)), swatch(waits.id), box('stake-hearts', ...Array.from({ length: waits.hearts }, (_, i) => { const x = heart(); x.set(clamp(waits.got - i)); return x; }))) : null, keep = saver(pg, 'twirl-atelier-show.jpg', 'poster', () => kit && billWhole(kit)), room = box('bl-room', bill), foot = box('foot', mainBtn(T(TEXT.next), () => answer(pg, 'next')), keep.el);
       e.append(hall, room, ...(gift ? [gift] : []), foot); const last = [tag, gift, foot].filter(Boolean), wait0 = [furl, roll, ...last]; wait0.forEach((x) => { x.style.visibility = 'hidden'; });
       anim(hall, [{ transform: 'translateY(100%)' }, { transform: 'none' }], P.slide); const timers = []; let rush = still.matches, ready = false, kit = null, u = 0, small = 1;
       const after = (ms, f) => { const x = { f, done: false }; x.id = setTimeout(() => { x.done = true; f(); }, ms); timers.push(x); return x; }, size = () => { const q = Math.min(room.clientWidth, W * P.width) / B.w; u = Math.min(q, room.clientHeight / B.h); bill.style.setProperty('--u', u.toFixed(5) + 'px'); small = clamp(u / .32, .74, 1).toFixed(3); bill.style.setProperty('--tag', small); }; addEventListener('resize', size);
@@ -1591,7 +1629,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
       const stampIt = (x) => { x.style.visibility = ''; const hitIt = () => { snd('seal'); buzz('big'); if (!rush) { bump(5); flash(1); snd('shutter', { gain: .6 }); } }; if (rush) return hitIt(); anim(x, [{ transform: `translateY(${-90 * K}px) scale(2.7) rotate(-34deg)` }, { transform: 'none' }], P.stamp, { easing: EASE.in }); after(P.stamp, hitIt); };
       const rest = () => {
         last.forEach((x) => { x.style.visibility = ''; }); if (!rush) { anim(foot, [{ transform: 'translateY(130%)' }, { transform: 'none' }], P.foot, { easing: EASE.back }); if (gift) anim(gift, [{ transform: `translateY(${200 * K}px)` }, { transform: 'none' }], P.foot + 80, { easing: EASE.back }); if (tag) anim(tag, [{ transform: 'translateY(-60px) rotate(24deg) scale(1.3)' }, { transform: `rotate(5deg) scale(${small})` }], 340, { easing: EASE.back }); }
-        if (gift) snd('unlock', { gain: .8 }); if (tag) for (let n = 0; n < 3; n++) setTimeout(() => { if (pg.alive) snd('coin', { n: n * 2 }); }, 160 + n * 70); setTimeout(keep.bake, P.idle);
+        if (gift && !waits) snd('unlock', { gain: .8 }); if (tag) for (let n = 0; n < 3; n++) setTimeout(() => { if (pg.alive) snd('coin', { n: n * 2 }); }, 160 + n * 70); setTimeout(keep.bake, P.idle);
       };
       const hurry = () => { if (rush || !ready) return; rush = true; for (const a of e.getAnimations?.({ subtree: true }) || []) { try { a.finish(); } catch { /* бесконечную не закончить */ } } for (const x of timers) { clearTimeout(x.id); if (!x.done) { x.done = true; x.f(); } } };
       touch(e, () => { audio?.unlock(); if (performance.now() - born > P.guard) hurry(); }, { again: true });
@@ -1754,9 +1792,9 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   /** Снимок отреза — 30–40 мс одного кадра: берём его, когда письмо уже легло и всё стоит. */
   function readyBolt(order, pg) { if (order.cloth) setTimeout(() => { if (pg.alive) stripOf(order.cloth.fabric); }, UI.bolt.warm); }
   /** До первого показа слова выходов ещё ничего не говорят. На шнуре — снимки уже сшитого и пустые рамки, в конце билет: столько платьев, и показ. Свежий снимок вешают на глазах. */
-  function strung(host, { left, shots, of }) {
+  function strung(host, { left, shots, of, aim = null }) {
     const eve = left <= 1, blank = dressIcon({ len: .8, full: .8, sleeve: .3, puff: .6 }), all = Array.from({ length: of }, (_, i) => { const f = h('div', 'goal-slot' + (i < shots.length ? '' : ' todo')), pic = h('i', '', i < shots.length ? '' : blank); if (shots[i]) pic.style.backgroundImage = `url("${shots[i]}")`; f.style.setProperty('--a', [-2.4, 1.6, -1.2, 2.2][i % 4] + 'deg'); f.append(h('u'), pic); return f; });
-    const bill = box('goal-ticket', text('b', '', eve ? T(TEXT.eve) : T(left < 5 ? TEXT.until : TEXT.until5, left))), el = h('button', 'goal slots' + (eve ? ' near' : '')), last = all[shots.length - 1], word = left < 2 ? T(TEXT.toGala1) : T(left < 5 ? TEXT.toGala : TEXT.toGala5, left), tip = box('goal-tip', box('leaf0', text('span', 'nm', word))); el.type = 'button'; el.append(h('i', 'goal-cord'), ...all, bill); el.setAttribute('aria-label', word);
+    const bill = box('goal-ticket', text('b', '', eve ? T(TEXT.eve) : T(left < 5 ? TEXT.until : TEXT.until5, left)), ...(aim ? [gift(aim.id)] : [])), el = h('button', 'goal slots' + (eve ? ' near' : '')), last = all[shots.length - 1], word = left < 2 ? T(TEXT.toGala1) : T(left < 5 ? TEXT.toGala : TEXT.toGala5, left), tip = box('goal-tip', box('leaf0', text('span', 'nm', word))); el.type = 'button'; el.append(h('i', 'goal-cord'), ...all, bill); el.setAttribute('aria-label', word);
     // рамкам — всё, что осталось от билета (stub: строка его шрифтом и поля)
     const room = col() - 20 * K, stub = 4.7 * Math.max(15, 17.5 * K) + 34 * K, slot = clamp((room - stub) / of - (of > 4 ? 6 : 11) * K, 20 * K, 45 * K); el.style.setProperty('--slot', slot.toFixed(1) + 'px'); el.classList.toggle('many', of > 4);
     /** Коснулись шнура — он отвечает словами и делом: пустые рамки по очереди вздрагивают, билет качается. */
@@ -1767,9 +1805,10 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     } };
   }
   /** Цель под письмами: сколько платьев до показа и какие слова понадобятся. Портрет и медаль нанизаны на золотую нитку; медаль налита — такое платье уже есть в альбоме. */
-  function goal(host, { left, exits, shots = null, of = 4 }, onWant = () => {}) {
-    if (shots) return strung(host, { left, shots, of });
-    const eve = left <= 1, say = text('p', 'goal-say', eve ? T(TEXT.eve) : T(left < 5 ? TEXT.until : TEXT.until5, left)), el = box('goal' + (eve ? ' eve' : ''), h('i', 'goal-cord'), say), word = (g) => (g >= 1 ? ['done', T(TEXT.have)] : g > 0 ? ['half', T(TEXT.almost)] : ['', T(TEXT.lack)]);
+  function goal(host, { left, exits, shots = null, of = 4, prize: aim = null }, onWant = () => {}) {
+    if (shots) return strung(host, { left, shots, of, aim });
+    const eve = left <= 1, say = text('p', 'goal-say', eve ? T(TEXT.eve) : T(left < 5 ? TEXT.until : TEXT.until5, left)), el = box('goal' + (eve ? ' eve' : ''), h('i', 'goal-cord'), say, ...(aim && !eve ? [gift(aim.id)] : [])), word = (g) => (g >= 1 ? ['done', T(TEXT.have)] : g > 0 ? ['half', T(TEXT.almost)] : ['', T(TEXT.lack)]);
+    if (aim && eve) say.append(gift(aim.id));
     for (const x of exits.slice(0, 3)) {
       const m = medal(x.wish, x.has || 0), b = h('button', 'goal-one'), w = { id: x.wish, el: b, medal: m, got: x.has || 0, at: null, host, word }; b.type = 'button'; if (w.got < 1) m.append(h('i', 'sewme', svg('needle'))); b.append(box('goal-pair', portrait(x.client), m), text('span', '', twoLines(T(WISHES[x.wish])))); b.setAttribute('aria-label', [T(byId(CLIENTS, x.client)?.name), T(WISHES[x.wish]), word(w.got)[1]].join('. '));
       el.append(press(b, () => { if (ticket?.id === w.id) return ticket.close(); unfold(w); if (w.got < 1) onWant(w.id); setTimeout(() => ui.coach?.later?.(UI.wish.stay / 1000 + .4), 0); }));   // читают ярлык — рука ждёт
@@ -1814,10 +1853,10 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   /** Знак ателье и вещи вровень с ним — выше того, что лежит на столе с высоты low. */
   const markAt = (e, low) => { const y = Math.max(Math.min(H * .185, low - 112 * K), 8 * K + safe('--st')); e.style.setProperty('--mark', y.toFixed(1) + 'px'); };
   /** Первый экран игры: стол, конверт, печать. Слов нет — рука показывает, куда нажать. */
-  function firstDesk(pg, { order }) {
+  function firstDesk(pg, { order, begin }) {
     const e = pg.el, F = UI.first, M = UI.morning, later = [], after = (ms, f) => { const t = setTimeout(f, ms); later.push(t); return t; }, mail = sealed(() => open()), [env] = mail.envs; let gone = false;
     const show = (wait) => ui.coach?.play?.({ id: 'open', hand: 'tap', over: true, wait, times: 0, light: () => [], path: () => { const o = spot(env); return [[o.x + o.w * F.seal[0], o.y + o.h * F.seal[1]]]; }, live(k, step) { env.classList.toggle('down', step === 'move'); } });
-    const open = () => { if (gone) return false; gone = true; if (ui.coach?.id === 'open') { ui.coach.done?.('open'); ui.coach.stop(); } env.classList.remove('down'); log('event', 'letter', order.id); unseal(mail, 0, { order }, after); after(still.matches ? 0 : M.answer + F.open, () => answer(pg, 0)); };
+    const open = () => { if (gone) return false; gone = true; if (ui.coach?.id === 'open') { ui.coach.done?.('open'); ui.coach.stop(); } env.classList.remove('down'); log('event', 'letter', order.id); unseal(mail, 0, { order }, after); after(F.begin, () => begin?.()); after(still.matches ? 0 : M.answer + F.open, () => answer(pg, 0)); };      // begin — письмо вскрывают: пора собирать мир
     e.classList.add('desk', 'solo', 'prime'); e.append(deskTop(), h('div', 'desk-mark', LOGO), h('i', 'snips'), mail.el, dust()); root.classList.add('mailing'); pg.flat = true;
     touch(e, () => { audio?.unlock(); if (gone) return; mail.nod(); snd('envelope', { gain: .5 }); show(.1); }, { again: true });
     pg.leave = () => { later.forEach(clearTimeout); if (ui.coach?.id === 'open') ui.coach.stop(); root.classList.remove('mailing'); }; pg.exit = () => stay(e); queueMicrotask(() => { if (pg.alive) show(F.wait); }); for (const x of ['ui/seal_broken.webp', 'plates/' + order.scene + '.webp']) new Image().src = art(x);
@@ -1843,10 +1882,14 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
       nod() { anim(b, [0, -1.3, 1, -.4, 0].map((a) => ({ transform: `${rest} translateY(${-Math.abs(a) * 2}px) rotate(${a}deg)` })), 680, { easing: 'ease-in-out' }); },
     };
   }
-  /** Что внутри приглашения: три выхода — портрет, медаль и слово, каким должно быть платье. */
-  function inviteCard(exits, fn) {
+  /** Вещь-подарок: круглый образец под бантом. */
+  const gift = (id) => box('gift', swatch(id), h('i', 'gift-bow', '<svg viewBox="0 0 40 26"><path d="M19 12C13 2 4 0 2.500 4c-1.600 4-1.600 13 0 17 1.500 4 10.500 2 16.500-8zM21 12c6-10 15-12 16.500-8 1.600 4 1.600 13 0 17-1.500 4-10.500 2-16.500-8z"/><rect x="16" y="8" width="8" height="9.500" rx="3.200"/></svg>'));
+  /** На что играем: приз и сколько сердец зала он стоит. */
+  const stake = ({ id, hearts }) => box('stake', gift(id), box('stake-say', text('span', 'cap2', T(TEXT.prize)), text('b', '', twoLines(T(item(id)?.name)))), box('stake-hearts', text('span', 'cap2', T(TEXT.per)), ...Array.from({ length: hearts }, () => { const x = heart(); x.set(1); return x; })));
+  /** Что внутри приглашения: три выхода — портрет, медаль и слово, каким должно быть платье, — и приз. */
+  function inviteCard(exits, aim, fn) {
     const card = box('letter paper gala-card', text('h2', '', T(TEXT.show)), h('div', 'gala-line', `<svg viewBox="0 -9 150 18"><path d="M0 0H50${swirlPath(50, 7, 4, { flat: .62, x0: 50 }).replace('M', 'L')}H150"/></svg>`), text('p', 'say', T(TEXT.cast)),
-      box('exits', ...(exits || []).slice(0, 3).map((x) => box('exit', portrait(x.client), medal(x.wish, 1), text('span', '', twoLines(T(WISHES[x.wish])))))), mainBtn(T(TEXT.dress), fn)); card.go = fn; return card;
+      box('exits', ...(exits || []).slice(0, 3).map((x) => box('exit', portrait(x.client), medal(x.wish, 1), text('span', '', twoLines(T(WISHES[x.wish])))))), ...(aim ? [stake(aim)] : []), mainBtn(T(TEXT.dress), fn)); card.go = fn; return card;
   }
   const CRUMBS = [[-31, -20, 150, 1.1], [27, -26, -190, .8], [-15, -36, 240, .7], [36, 3, -120, 1], [8, -33, 200, .6]];   // куда летят крошки сургуча: x, y, поворот, размер
   let held = null;                                              // { order, host, card, go, tapped } — раскрытое письмо: лежит поверх занавеса, пока за ним меняют комнату
@@ -1865,7 +1908,9 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   /** Приглашение открывают там же, на столе: занавес потом закроет всё вместе. */
   function open1(mail, card, layer, after) { const env = mail.envs[0], host = box('unfold', card); layer.append(host); mail.aim?.hide(); snd('wax'); buzz('pop'); unwrap(env, host, card, mail.el.offsetLeft + env.offsetLeft, mail.el.offsetTop + env.offsetTop, layer, after); }
   /** Конверт env на месте x, y: сургуч пополам, листок card выходит, конверт падает, листок ложится и раскрывается в два сгиба. */
-  function unwrap(env, host, card, x, y, layer, after) {
+  function unwrap(env, host, card, x, y, layer, later) {
+    const jobs = [], after = (ms, f) => { const q = { ms, run() { if (!q.done) { q.done = true; f(); } } }; jobs.push(q); later(ms, q.run); };      // коснулись — письмо уже раскрыто: движения на местах, дела сделаны по порядку
+    const off = quicken(() => { off(); for (const e of [host, env, rear]) for (const a of e?.getAnimations?.({ subtree: true }) || []) { try { a.finish(); } catch { /* бесконечную не закончить */ } } jobs.sort((a, b) => a.ms - b.ms).forEach((q) => q.run()); }, 2200);
     const M = UI.morning, w = env.offsetWidth, eh = env.offsetHeight; if (still.matches) { env.style.visibility = 'hidden'; return; }
     // конверт — туда же, поверх письма: письмо выходит из-за него
     Object.assign(env.style, { position: 'absolute', left: x + 'px', top: y + 'px', width: w + 'px', height: eh + 'px' }); env.disabled = true; const gap = h('i', 'env-gap'); gap.style.height = eh + 'px'; env.before(gap); layer.append(env); env.classList.add('torn');
@@ -1932,7 +1977,11 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   function snapshot(photo, { tilt = 0, dress = null, scene = null } = {}) {
     const f = h('div', 'snap'), i = h('i'); f.style.setProperty('--tilt', tilt + 'deg'); f.append(i); if (photo) { const im = new Image(); im.alt = ''; im.draggable = false; im.decoding = 'async'; im.src = photo; i.append(im); } else { if (scene) { i.style.backgroundImage = `url(${art('plates/' + scene + '.webp')})`; } const c = byId(FABRICS, dress?.fabric?.skirt); i.append(h('span', 'sketch', dressIcon(dress?.shape || { len: .85, full: .8, sleeve: .3, puff: .7 }))); if (c) i.lastChild.style.color = c.color; } return f;
   }
-  function swatch(id) { const e = h('div', 'swatch'); let c = null; try { c = ui.M?.thumb?.(id, 128); } catch { /* материалы ещё не готовы */ } e.append(c || blank(id)); return e; }
+  /** Образец вещи. Материалов ещё нет — сперва её цвет, картинка приходит следом. */
+  function swatch(id) {
+    const e = h('div', 'swatch'), put = () => { let c = null; try { c = ui.M?.thumb?.(id, 128); } catch { /* материалы ещё не готовы */ } e.replaceChildren(c || blank(id)); return !!c; }; let left = 40; put();
+    const wake = () => { if (ui.M) Promise.resolve(ui.M.preload?.([id])).then(put, () => {}); else if (left-- > 0) setTimeout(wake, 300); }; wake(); return e;
+  }
   function zoom(pg, a) { const D = UI.pair, was = a.before ? snapshot(a.before, { tilt: D.tilt[0] }) : null, one = snapshot(a.photo, { dress: a.dress, scene: a.scene, tilt: was ? D.tilt[1] : -1.4 }), pair = was && box('stage pair', was, one), v = box('zoom', pair || one, text('p', 'say', [a.name, T(byId(SCENES, a.scene)?.name)].filter(Boolean).join(' · '))); const away = pg.back = () => { if (pg.back !== away) return; pg.back = null; const x = anim(v, [{ transform: 'none' }, { transform: 'scale(.9) translateY(110%)' }], 260, { easing: EASE.in, fill: 'forwards' }); if (x) x.onfinish = () => v.remove(); else v.remove(); }; press(v, away); pg.el.append(v); if (pair) pairUp(pair, was, one); anim(v.firstChild, [{ transform: 'scale(.6) rotate(5deg)' }, { transform: pair ? 'none' : 'rotate(-1.4deg)' }], 420, { easing: EASE.back }); }
 
   const DESK = new Set(['gazette', 'morning']);
@@ -1972,14 +2021,14 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   }
   async function curtain(fn) {
     if (!drape) { drape = ['l', 'r'].map((s) => { const e = h('div', 'half ' + s); e.style.backgroundImage = `url(${art('ui/curtain.webp')})`; return e; }); L.curtain.append(...drape); }
-    drapeN++; L.curtain.hidden = false; log('fx.start', 'curtain'); snd('curtain'); const ms = still.matches ? 1 : UI.curtain, shutK = 'scaleX(1)', openK = 'scaleX(.02)';
-    const go = (a, b, e) => Promise.all(drape.map((d) => { d.style.transform = b; const x = anim(d, [{ transform: a }, { transform: b === shutK ? 'scaleX(1.03)' : b, offset: b === shutK ? .82 : 1 }, { transform: b }], ms, { easing: e }); return x ? Promise.race([x.finished.catch(() => {}), wait(ms + 120)]) : null; }));
-    try { await go(openK, shutK, EASE.io); const t = performance.now(); let out, gone = null; const slow = setTimeout(() => { if (!L.curtain.querySelector('.stitcher')) gone = stitcher(); }, UI.slow.at); try { out = await fn?.(); } finally { clearTimeout(slow); const left = UI.fallow - (performance.now() - t); if (left > 0) await wait(left); gone?.(); } snd('curtain', { gain: .8, rate: 1.06 }); await go(shutK, openK, EASE.io); setTimeout(ripen, UI.ahead); return out; } finally { if (!--drapeN) L.curtain.hidden = true; log('fx.end', 'curtain'); }
+    drapeN++; L.curtain.hidden = false; log('fx.start', 'curtain'); snd('curtain'); let fast = 1, run = []; const slowly = quicken(() => { if (fast > 1) return; fast = UI.rush; run.forEach((x) => x.updatePlaybackRate?.(fast)); }), ms = still.matches ? 1 : UI.curtain, shutK = 'scaleX(1)', openK = 'scaleX(.02)';
+    const go = (a, b, e) => (run = []) && Promise.all(drape.map((d) => { d.style.transform = b; const x = anim(d, [{ transform: a }, { transform: b === shutK ? 'scaleX(1.03)' : b, offset: b === shutK ? .82 : 1 }, { transform: b }], ms, { easing: e }); if (x) { run.push(x); if (fast > 1) x.updatePlaybackRate?.(fast); } return x ? Promise.race([x.finished.catch(() => {}), wait(ms + 120)]) : null; }));
+    try { await go(openK, shutK, EASE.io); const t = performance.now(); let out, gone = null; const slow = setTimeout(() => { if (!L.curtain.querySelector('.stitcher')) gone = stitcher(); }, UI.slow.at); try { out = await fn?.(); } finally { clearTimeout(slow); const left = UI.fallow - (performance.now() - t); if (left > 0) await wait(left); gone?.(); } snd('curtain', { gain: .8, rate: 1.06 }); await go(shutK, openK, EASE.io); setTimeout(ripen, UI.ahead); return out; } finally { slowly(); if (!--drapeN) L.curtain.hidden = true; log('fx.end', 'curtain'); }
   }
 
   /** Золотая игла ушком в точке x, y, остриём по углу a. */
   function needle(g, x, y, a, k = 1) { g.save(); g.translate(x, y); g.rotate(a); g.scale(k, k); const m = g.createLinearGradient(0, -2.4, 0, 2.4); m.addColorStop(0, '#f6e2b2'); m.addColorStop(.5, '#c79b4b'); m.addColorStop(1, '#7d5a24'); g.fillStyle = m; g.setLineDash([]); g.beginPath(); g.moveTo(-1, 0); g.quadraticCurveTo(0, -2.3, 6, -2); g.lineTo(27, 0); g.lineTo(6, 2); g.quadraticCurveTo(0, 2.3, -1, 0); g.fill(); g.strokeStyle = '#fbf6ec'; g.lineWidth = 1.1; g.beginPath(); g.moveTo(1.8, 0); g.lineTo(5.4, 0); g.stroke(); g.restore(); }
-  const ui = { M, root, screen, hold, inset, get holding() { return !held ? false : held.tapped ? 'waiting' : 'reading'; }, meet: (order) => screen('meet', { order }), coach: null, learn: null, back, steps, part, wishes, tag, onTag: null, face: null, worn: null, refuse, point, menu, coins, hearts, tray: setTray, peek: (id) => { const c = tray?.cells.get(id); if (c) pan.show(c); }, cloth, chips, next, bill, press, onPicture: null, onPrefs: null, verdict, bubble, toast, hint, curtain, ICONS, dressIcon, get covered() { return !!live?.flat; } };
+  const ui = { M, root, screen, hold, inset, get holding() { return !held ? false : held.tapped ? 'waiting' : 'reading'; }, meet: (order) => screen('meet', { order }), coach: null, learn: null, back, steps, part, wishes, tag, onTag: null, face: null, worn: null, refuse, point, prize, rush, skip, menu, coins, hearts, tray: setTray, peek: (id) => { const c = tray?.cells.get(id); if (c) pan.show(c); }, cloth, chips, next, bill, press, onPicture: null, onPrefs: null, verdict, bubble, toast, hint, curtain, ICONS, dressIcon, get covered() { return !!live?.flat; } };
   if (save?.settings) { audio?.set?.({ sound: save.settings.sound !== false, music: save.settings.music !== false }); if (haptic) haptic.on = save.settings.haptic !== false; }
   try { for (const f of ['600 24px Cormorant', 'italic 500 24px Cormorant', '500 14px Manrope']) document.fonts.load(f, 'Аa'); setTimeout(() => { for (const id of ['Iris', 'Yuna', 'Amara']) document.fonts.load(`20px "Hand ${id}"`, 'Аa'); for (const x of ['envelope', 'seal', 'seal_broken']) new Image().src = art('ui/' + x + '.webp'); if (TURNS_ON) waxArt(); }, 2500); } catch { /* старый браузер */ }
   return ui;

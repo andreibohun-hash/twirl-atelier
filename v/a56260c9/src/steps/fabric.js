@@ -368,7 +368,7 @@ export function createCounsel(ctx, step, joy, timers, o) {
   function say(w) { if (!o.free()) return false; told = o.key(); log('event', 'counsel', w); ctx.haptic?.('tick'); ctx.ui.tag?.(w); return true; }
   return {
     open, get fix() { return fix; }, /** Поправляем и ещё не вышло: это пожелание, иначе null. */ get wish() { return fix && !joy.done(order, fix) ? fix : null; },
-    begin(q) { seq++; order = q.order; fix = q.fix || null; own = gap = told = lit = null; miss = 0; won = false; if (!fix) return; const d = dress(), n = seq; own = [...Object.values(d.fabric), ...d.trims.map((t) => t.kind), ...d.decor.map((t) => t.kind)]; if (sealed(d, fix)) d.guess.told.push(fix); timers.after(COUNSEL.open, () => { if (n === seq) say(fix); }); },
+    begin(q) { seq++; order = q.order; fix = q.fix || null; own = gap = told = lit = null; miss = 0; won = false; if (!fix) return; const d = dress(), n = seq; own = [...Object.values(d.fabric), ...d.trims.map((t) => t.kind), ...d.decor.map((t) => t.kind)]; if (sealed(d, fix)) d.guess.told.push(fix); if (!q.quiet) timers.after(COUNSEL.open, () => { if (n === seq) say(fix); }); },
     /** Точка отсчёта: сколько до характера сейчас. */
     mark() { seen = o.key(); const w = wanting(true); miss = 0; gap = w ? far(w) : null; },
     /** Платье изменили: стала ли булавка ближе. */

@@ -184,6 +184,23 @@ void main() {
   if ( uTick > 0. ) { float lo = vE < -.0005 ? vE - .0085 : vE > .0005 ? -.0012 : - R * 1.9, hi = abs( vE ) > .0005 ? vE : R * 1.9, t = ( vQ.x + vQ.y * .5 ) / uTick, e = abs( fract( t ) - .5 ) * uTick + ( g - .5 ) * .0010, w = fwidth( vQ.x + vQ.y * .5 ); loop = ( 1. - smoothstep( .0011, .0011 + w * 1.6, e ) ) * ( 1. - smoothstep( - .0012, .0004, max( lo - vQ.y, vQ.y - hi ) ) ) * smoothstep( .30, .55, hk ); fill = 0.; }      // или косые штрихи — у кроя: лишнее между мелом и краем, а где срезали внутрь — полоска вдоль края (vE — где прошёл край)
   float gw = step( .012, hk ) * min( abs( uHot ), 1. ) * ( uHot < 0. ? ahead : 1. ) * max( loop * ( .70 + .30 * smoothstep( .15, .5, g ) ) * ( .90 + .10 * sin( uTime * 5.2 ) ), fill ), gl = ( .46 * ld + .44 * lh ) * ( 1. - smoothstep( uGlow * .18, uGlow, abs( vQ.y ) ) ) * ( .8 + .4 * g ); gw = max( gw, gl );
   gl_FragColor = vec4( mix( mix( uBad, uGold * mix( vec3( 1.12 ), vec3( 1.08, .74, .34 ), step( .5, uHalo.r ) ), ld ), c.rgb, c.a / max( c.a + gw * ( 1. - c.a ), 1e-3 ) ), c.a + gw * ( 1. - c.a ) ); }` });
+/** Дорожка под палец: полоска вдоль мела впереди лезвий, шириной ровно в допуск (w, м): палец на ней — рез ровный. Светлая, как калька: рисунок ткани под ней бледнеет; по краям намётка и мягкая тень, посередине бегут стрелки: куда вести. u — метров в одном px.
+ *  uHead — где лезвия; uFar — сколько дорожки видно впереди, м; uFrom — откуда бегут стрелки, м от лезвий; uAt — где палец (путь); uOut — [сторона, сила]: палец за краем, эта сторона краснеет; uShow — видимость; uBlade, uRidge — нижнее лезвие и подъём ткани над ним: дорожка поднимается вместе с тканью. */
+export const LANE_WIDE = 1.42; // сетка шире самой дорожки: на краю лежит тень
+export const laneMaterial = (ink, w, ridge, u = w / 24) => { const dark = lum(ink) > .35; return new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5, side: THREE.DoubleSide,
+  uniforms: { uCol: { value: new THREE.Color(dark ? '#fff0d0' : '#fffdf6') }, uHem: { value: new THREE.Color(dark ? '#fff6e0' : '#2f55b0') }, uArrow: { value: new THREE.Color(dark ? '#ffcf4a' : '#f08a00') }, uBad: { value: new THREE.Color(dark ? '#ff4538' : '#e3142f') }, uFill: { value: dark ? .30 : .68 }, uShade: { value: dark ? .32 : .34 }, uW: { value: w }, uU: { value: u }, uHead: { value: 0 }, uFar: { value: .27 }, uFrom: { value: .05 }, uAt: { value: 0 }, uTime: { value: 0 }, uShow: { value: 0 }, uOut: { value: new THREE.Vector2(0, 0) }, uBlade: { value: new THREE.Vector4(9, 9, 9, 9.1) }, uRidge: { value: new THREE.Vector4(0, 0, ridge.flat, 1 / (2 * ridge.soft * ridge.soft)) } },
+  vertexShader: `attribute float aS, aV; uniform vec4 uBlade, uRidge; varying vec2 vQ; void main() { vec3 p = position; vec2 q = vec2( p.x, - p.z ) - uBlade.xy, e = uBlade.zw - uBlade.xy; float t = clamp( dot( q, e ) / dot( e, e ), 0., 1. ), d = max( length( q - e * t ) - uRidge.z, 0. ); p.y += mix( uRidge.x, uRidge.y, t ) * exp( - d * d * uRidge.w ); vQ = vec2( aS, aV ); gl_Position = projectionMatrix * modelViewMatrix * vec4( p, 1. ); }`,
+  fragmentShader: `uniform vec3 uCol, uHem, uArrow, uBad; uniform vec2 uOut; uniform float uFill, uShade, uW, uU, uHead, uFar, uFrom, uAt, uTime, uShow; varying vec2 vQ;
+void main() {
+  float d = vQ.x - uHead, v = abs( vQ.y ), see = uShow * smoothstep( -.036, .010, d ) * ( 1. - smoothstep( uFar * .52, uFar, d ) ); if ( see < .004 ) discard;
+  float aa = max( fwidth( vQ.y ), 1e-6 ), side = step( 0., vQ.y * uOut.x ), red = uOut.y * side * mix( .55, 1., exp( - pow( ( vQ.x - uAt ) / .080, 2. ) ) );
+  float body = 1. - smoothstep( uW - aa * .5, uW + aa * .5, v ), out1 = 1. - body, shade = uShade * out1 * pow( 1. - clamp( ( v - uW ) / ( uW * ${(LANE_WIDE - 1).toFixed(3)} ), 0., 1. ), 2. );
+  float hw = mix( 1.05, 1.8, red ) * uU, hem = 1. - smoothstep( hw - aa * .5, hw + aa * .5, abs( v - uW + 1.4 * uU ) ), st = abs( fract( vQ.x / ( 12. * uU ) ) - .5 ), fs = fwidth( vQ.x / ( 12. * uU ) ); hem *= mix( 1. - smoothstep( .30 - fs * .5, .30 + fs * .5, st ), 1., step( .3, red ) ); // намётка; за краем — сплошная черта
+  float p = d + v * .78, cell = abs( fract( p / ( 21. * uU ) - uTime * 1.7 ) - .5 ), fp = fwidth( p / ( 21. * uU ) ), arrow = ( 1. - smoothstep( .125 - fp * .5, .125 + fp * .5, cell ) ) * ( 1. - smoothstep( 11. * uU, 12. * uU, v ) ) * smoothstep( uFrom, uFrom + 10. * uU, d ) * ( 1. - smoothstep( uFrom + 42. * uU, uFrom + 66. * uU, d ) ) * ( 1. - uOut.y * .85 );
+  float a = uFill * body; vec3 c = mix( vec3( .16, .05, .09 ), uCol, body ); a = max( a, shade ); c = mix( c, uArrow, arrow ); a = max( a, arrow ); c = mix( c, uHem, hem ); a = max( a, hem * .92 );
+  float rk = red * mix( .25, 1., smoothstep( uW * .10, uW, v ) ) * body; c = mix( c, uBad, max( rk * .85, red * hem ) ); a = max( a, max( rk * .72, red * hem ) );
+  gl_FragColor = vec4( c, a * see );
+}` }); };
 /** Лента из w рядов вдоль контура: aS — путь, aV — поперёк. */
 export function ribbon(n, w, a, mat) {
   const g = new THREE.BufferGeometry(), S = new Float32Array(n * w), ix = []; for (let i = 0; i < n; i++) for (let j = 0; j < w; j++) { const q = i * w + j; S[q] = a[i]; if (i && j) ix.push(q - w - 1, q - w, q - 1, q - 1, q - w, q); }
@@ -383,9 +400,16 @@ export function kept(ctx, kind) { ctx.ui?.toast?.(KEPT.text); ctx.audio?.play('w
 /** Итог шага: слово и след руки на экране (окно — ui.verdict, качество — core.handsGrade). Отвечает 'next' или 'redo'. Нет оценки или окна — честно идём дальше.
  *  skip(fn) — шаг получает способ закрыть итог самому (бот, выход); fabric — ткань лоскута в окне; thread — цвет контрастной нити, null — в тон: след на лоскуте мягче;
  *  worst — доли следа, где худшее место; kept — переделка вышла хуже, это прежняя работа; old — деталь старого платья: лоскут выцветший, а новой ткани у неё нет. */
+/** Касанием поторопили стол. Окно итога может открыться под тем же пальцем — оно не должно принять это касание за кнопку. */
+let hurried = -1e9; export const hasten = () => { hurried = performance.now(); };
+/** Пока палец, что торопил, не успокоится, касания до окна не доходят. Только новые: уже начатое касание отпустить можно всегда. */
+function shield(quiet = 380, most = 2200) {
+  const t0 = performance.now(), w = globalThis; if (t0 - hurried > 650 || !w.document?.body) return; let last = t0; const eat = (e) => { last = performance.now(); e.stopImmediatePropagation(); if (e.cancelable) e.preventDefault(); }, kinds = ['pointerdown', 'mousedown', 'touchstart', 'click']; for (const k of kinds) w.addEventListener(k, eat, { capture: true, passive: false });
+  const look = () => { const t = performance.now(); if (t - last < quiet && t - t0 < most) { setTimeout(look, 60); return; } for (const k of kinds) w.removeEventListener(k, eat, { capture: true }); }; setTimeout(look, quiet);
+}
 export async function verdict(ctx, kind, { acc, line, skip, fabric, thread, worst, kept = false, old = false, redo = true }) {
   const g = ctx.core?.handsGrade?.(kind, acc), ui = ctx.ui; if (!g || !ui?.verdict) { log('event', 'verdict.skip', kind + (g ? ' нет окна' : ' нет оценки')); return 'next'; }
-  log('event', 'verdict', kind + ' word=' + g.word + ' q=' + g.q.toFixed(2)); const a = await Promise.race([ui.verdict({ kind, word: g.word, q: g.q, line, redo: redo && g.word < 2, fabric, thread, worst: g.word < 2 ? worst : undefined, kept, old: !!old }), new Promise((r) => skip(() => r('next')))]); log('event', 'verdict.done', kind + ' ' + a); return a === 'redo' ? 'redo' : 'next';
+  shield(); log('event', 'verdict', kind + ' word=' + g.word + ' q=' + g.q.toFixed(2)); const a = await Promise.race([ui.verdict({ kind, word: g.word, q: g.q, line, redo: redo && g.word < 2, fabric, thread, worst: g.word < 2 ? worst : undefined, kept, old: !!old }), new Promise((r) => skip(() => r('next')))]); log('event', 'verdict.done', kind + ' ' + a); return a === 'redo' ? 'redo' : 'next';
 }
 
 /** Убрать группу и всё, что в ней: геометрии и материалы (общие текстуры материалов ткани остаются у M). */

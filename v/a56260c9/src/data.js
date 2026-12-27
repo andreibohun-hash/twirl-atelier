@@ -33,7 +33,7 @@ export const FABRICS = [
   { id: 'chiffon_peony',    family: 'chiffon', color: '#fcf3e8', color2: '#e46c7c', map: 'chiffon_peony',  tile: 0.52, hue: 'light', tags: ['print', 'flowers', 'airy', 'light'], price: 200, name: { ru: 'Шифон «Пион»', en: 'Peony chiffon' } },
   { id: 'satin_crane',      family: 'satin',   color: '#0b5a55', color2: '#82ded1', map: 'satin_crane',    tile: 0.60, hue: 'green', tags: ['print', 'shine', 'dark'], price: 400, name: { ru: 'Атлас «Журавли»', en: 'Crane satin' } },
   { id: 'velvet_stars',     family: 'velvet',  color: '#121a40', color2: '#eabb64', map: 'velvet_stars',   tile: 0.48, hue: 'blue',  tags: ['print', 'shine', 'dark'], price: 235, name: { ru: 'Бархат «Созвездия»', en: 'Constellation velvet' } },
-  { id: 'sequin_fan',       family: 'sequin',  color: '#934952', color2: '#ffe9ca', map: 'sequin_fan',     tile: 0.30, hue: 'pink',  tags: ['print', 'shine'],   price: 760, name: { ru: 'Пайетки «Веер»', en: 'Deco fan sequins' } },
+  { id: 'sequin_fan',       family: 'sequin',  color: '#934952', color2: '#ffe9ca', map: 'sequin_fan',     tile: 0.30, hue: 'pink',  tags: ['print', 'shine'],   price: 830, name: { ru: 'Пайетки «Веер»', en: 'Deco fan sequins' } },
 ];
 
 /** Отделка: ложится пальцем вдоль края. width — м; art — assets/trims/<id>.webp (лента с альфой, повтор по длине repeat, м) или null, если рисует код. */
@@ -56,7 +56,7 @@ export const DECOR = [
   { id: 'gem_drop',      size: 0.03, tint: true,  tags: ['shine', 'gem'],     price: 0,   name: { ru: 'Камень-капля',      en: 'Teardrop gem' } },
   { id: 'bow_long',      size: 0.34, tint: true,  tags: ['bow'],              price: 160, name: { ru: 'Бант с лентами',    en: 'Trailing bow' } },
   { id: 'pearl_cluster', size: 0.05, tint: false, tags: ['pearls'],           price: 60,  name: { ru: 'Гроздь жемчуга',    en: 'Pearl cluster' } },
-  { id: 'peony',         size: 0.12, tint: true,  tags: ['flowers'],          price: 840, name: { ru: 'Пион',              en: 'Peony' } },
+  { id: 'peony',         size: 0.12, tint: true,  tags: ['flowers'],          price: 1020, name: { ru: 'Пион',              en: 'Peony' } },
   { id: 'butterfly',     size: 0.08, tint: true,  tags: ['airy'],             price: 410, name: { ru: 'Бабочка',           en: 'Butterfly' } },
   { id: 'brooch_star',   size: 0.06, tint: false, tags: ['shine', 'gem', 'gold'], price: 880, name: { ru: 'Брошь-звезда',  en: 'Star brooch' } },
 ];
@@ -245,7 +245,7 @@ export const LINES = {
 
 /** Слова про руки, от худшего к лучшему. Индекс — word из core.handsGrade. Показывают итог шага (ui.verdict) и карточка заказа; how — на ярлыке карточки: как в другой раз взять целое сердце. */
 export const HANDS = {
-  cut:  { name: { ru: 'Крой',    en: 'Cut' },  redo: { ru: 'Новый отрез', en: 'Fresh cloth' }, how: { ru: 'Ведите ножницы по мелу', en: 'Keep the scissors on the chalk' },
+  cut:  { name: { ru: 'Крой',    en: 'Cut' },  redo: { ru: 'Новый отрез', en: 'Fresh cloth' }, how: { ru: 'Держите палец на дорожке', en: 'Keep your finger on the path' },
     words: [{ ru: 'кривовато', en: 'a bit wobbly' }, { ru: 'почти чисто', en: 'nearly clean' }, { ru: 'чисто', en: 'clean' }] },
   seam: { name: { ru: 'Строчка', en: 'Seam' }, redo: { ru: 'Распороть',   en: 'Unpick it' }, how: { ru: 'Держите мел под иглой', en: 'Keep the chalk under the needle' },
     words: [{ ru: 'кривовато', en: 'a bit wobbly' }, { ru: 'почти ровно', en: 'almost straight' }, { ru: 'ровно', en: 'straight' }] },

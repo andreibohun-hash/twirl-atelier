@@ -21,7 +21,7 @@ const MAIN = {
   settle: 3,          // с: после смены экрана плавность не измерять — он ещё въезжает
   patience: 5,        // с: и ещё столько — если вещи других шагов до сих пор собираются в фоне; дальше измеряем как есть: играет-то он сейчас
   prime: 4.5,         // с: дольше рука на титуле первый шаг не ждёт
-  rise: 420,          // мс: письмо легло на стол — и мир начинает собираться
+  rise: 420,          // мс: письмо легло на стол — и мир начинает собираться (вернувшемуся; в первый запуск — с касанием письма, см. fresh)
   lay: 2500,          // мс: дольше картинок и шрифтов стола не ждём
   autoWait: 0.7,      // с: пауза бота перед ответом на экран
   photo: [600, 800],  // px: снимок в альбом
@@ -120,7 +120,7 @@ function due(t) { for (let i = waits.length; i--;) if (t >= waits[i].end) waits.
 function logic(raw, t) {
   if (G.slow && t > G.slow.until) G.slow = null; G.warp = damp(G.warp, G.slow ? G.slow.k : 1, 9, raw); const dt = raw * G.speed * G.warp;
   due(t); if (!G.world) return;
-  const { stage, garment, heroine } = ctx; if (step) step.update(dt, t);
+  const { stage, garment, heroine } = ctx; if (step) step.update(dt, t); const own = !!step?.scene; if (own !== G.own) ctx.ui.skip(G.own = own);      // сцена идёт сама — в углу ▸▸
   if (stage.root.visible && !ctx.ui.covered) { heroine.update(dt, t); garment.step(dt, t); }   // под газетой и на столе её не видно — и считать нечего
   stage.update(dt, t);
 }
@@ -208,6 +208,8 @@ async function desk() {
   if (!paused) return morning(alive); const k = await ask('morning', { page: null, letters: [{ order: paused, draft: true, dress: G.save.draft.dress }], tools: tools() }, 0); if (!alive()) return;
   if (await aside(k)) return alive() ? desk() : undefined; return playOrder(paused, G.save.draft);
 }
+/** Самый первый запуск. Пока письмо не тронули, телефон не качает и не собирает ничего сверх стола: бот Proto-vibe считает и то, что началось сразу после ready() (до 3 МБ и 7 программ, qa/bot.js), а игроку ещё читать письмо — за ним мир и собирается. Вернувшемуся мир собирается сам: его программы уже в кэше, и ждать он не любит. */
+const fresh = () => !G.save.album.length && !core.draftOrder(G.save);
 /** Вещи на столе: альбом и настройки. Пока шить не научились, их нет. */
 const tools = () => (G.save.album.length ? ['album', 'settings'] : []);
 /** Игрок взял со стола не письмо. true — посмотрел и вернулся. */
@@ -218,19 +220,22 @@ async function aside(k) { if (k !== 'album' && k !== 'settings') return false; i
 async function morning(alive, props = { page: null }) {
   const show = MAIN.show ? core.show(G.save) : { left: 9, exits: [] };
   if (show.left <= 1) { later(async () => { await raise(); return ctx.stage.fetch('runway'); }); show.exits.forEach((e) => fetchFiles(e.client)); }   // показ сегодня или завтра — подиум и все трое уже в пути
-  if (!show.left) { const a = await ask('morning', { ...props, letters: [], invite: { exits: show.exits }, tools: tools() }, 'show'); if (!alive()) return; return (await aside(a)) ? alive() && morning(alive) : playShow(show); }
-  const pair = core.letters(G.save), letters = post(core.tools?.(G.save).pick2 === false ? pair.slice(0, 1) : pair, G.save.album || [], core.count(G.save), core.handsGrade); letters.forEach((l) => fetchFiles(l.order.client));   // первые утра — одно письмо: сперва научиться шить, потом выбирать
+  if (!show.left) { const a = await ask('morning', { ...props, letters: [], invite: { exits: show.exits, prize: core.prize(G.save) }, tools: tools() }, 'show'); if (!alive()) return; return (await aside(a)) ? alive() && morning(alive) : playShow(show); }
+  const pair = core.letters(G.save), letters = post(core.tools?.(G.save).pick2 === false ? pair.slice(0, 1) : pair, G.save.album || [], core.count(G.save), core.handsGrade); if (!fresh()) letters.forEach((l) => fetchFiles(l.order.client));   // первые утра — одно письмо: сперва научиться шить, потом выбирать
   if (!props.page) for (const l of letters) if (l.order.n === 2) l.clip = albumItems()[0]?.photo;      // с титула газеты нет — вырезка с первым платьем едет в самом письме
-  if (!G.save.album.length) letters[0].first = true; const k = await ask('morning', { ...props, letters, soon: goal(show), dream: core.dream?.(G.save) || null, coins: G.save.coins, tools: tools() }, 0); if (!alive()) return;
+  if (!G.save.album.length) Object.assign(letters[0], { first: true, begin: () => raise().catch(lost) }); const k = await ask('morning', { ...props, letters, soon: goal(show), dream: core.dream?.(G.save) || null, coins: G.save.coins, tools: tools() }, 0); if (!alive()) return;
   if (await aside(k)) return alive() ? morning(alive) : undefined; if (letters[0].first) shell.lesson('open'); playOrder((letters[k] || letters[0]).order);
 }
 
 // ───────────────────────────── показ ─────────────────────────────
+/** Перед показом открыта вся отделка ателье. */
+const FREE = { ru: 'Костюмерная: бери что угодно!', en: 'The wardrobe is open: take anything!' };
 /** Цель под письмами: сколько платьев до показа и какие слова нужны. has — лучшее попадание среди платьев альбома, остальное ещё предстоит сшить. */
 function goal({ n, left, exits }) {
-  const album = (G.save.album || []).filter((a) => a.dress); return exits.length ? { left, exits: exits.map((e) => ({ ...e, has: Math.max(0, ...album.map((a) => core.fits(a.dress, e.wish).got)) })), ...(n === 1 && { of: core.CFG.show.every, shots: albumItems().slice(0, core.CFG.show.every - left).reverse().map((a) => a.photo || null) }) } : null;      // первый показ: слова ещё не говорят ничего — считаем снимками
+  const album = (G.save.album || []).filter((a) => a.dress); return exits.length ? { left, prize: core.prize(G.save), exits: exits.map((e) => ({ ...e, has: Math.max(0, ...album.map((a) => core.fits(a.dress, e.wish).got)) })), ...(n === 1 && { of: core.CFG.show.every, shots: albumItems().slice(0, core.CFG.show.every - left).reverse().map((a) => a.photo || null) }) } : null;      // первый показ: слова ещё не говорят ничего — считаем снимками
 }
-/** Показ ателье: примерка платьев из альбома, подиум, афиша. Сейв меняется один раз, после последнего выхода: ушёл с полпути — приглашение дождётся. */
+/** Показ ателье. Каждой девушке — платье из альбома и украшения из костюмерной, где открыто всё, потом подиум и афиша. За сердца зала — приз.
+ *  Сейв меняется один раз, после последнего выхода: ушёл с полпути — приглашение дождётся. Украшенное для показа в альбом не идёт: там платье, каким его сдали. */
 async function playShow({ n, exits }) {
   const run = ++G.run, alive = () => run === G.run; leaveStep(); G.order = G.res = null; const { ui } = ctx; if (!G.world) { ui.hold?.(); G.entering = true; await raise(); G.entering = false; if (!alive()) return; } shell.extra.start('show_' + n);
   const play = async (id, make, props) => {
@@ -239,16 +244,24 @@ async function playShow({ n, exits }) {
     const r = await p; if (!alive()) return null; stepDone(id); leaveStep(); return r || {};
   };
   ui.menu(async () => { const a = await settings(true); if (a === 'home') title(); else if (a !== 'reset' && G.stepId) screenLog(G.stepId); });
-  const fit = await play('fitting', W.createFitting, { exits, album: albumItems().filter((a) => a.dress).map(({ id, dress, photo, client }) => ({ id, dress, photo, client })) }); if (!fit) return;
-  const cards = fit.picks.map((id) => G.save.album.find((a) => a.id === id)), dresses = cards.map((c) => c.dress), got = dresses.map((d, i) => core.fits(d, exits[i].wish).got);
-  const walk = await play('show', W.createShow, { exits, dresses, got }); if (!walk) return;
+  const aim = core.prize(G.save), album = albumItems().filter((a) => a.dress).map(({ id, dress, photo, client }) => ({ id, dress, photo, client })), cup = ui.prize(aim), rate = (id, i) => core.fits(album.find((a) => a.id === id).dress, exits[i].wish); let picks = exits.map(() => null), at = 0; G.cup = run;      // приз убирает следующая партия
+  const count = (list = picks) => { cup?.set(list.reduce((s, id, i) => s + (id ? rate(id, i).got : 0), 0)); }; ctx.M.preload(core.shelf(G.save, core.wardrobe(G.save, exits[0], album[0].dress), 'decor').filter(artOf)).catch(() => {});
+  while (at >= 0) {
+    const fit = await play('fitting', W.createFitting, { exits, album, picks, at, onPicks: count }); if (!fit) return; ({ picks, at } = fit);
+    const card = album.find((a) => a.id === picks[at]), order = core.wardrobe(G.save, exits[at], card.dress), now = rate(card.id, at); if (!fit.worn) { await ctx.swap(exits[at].client, card.dress); if (!alive()) return; }
+    G.gala = order; ui.steps(null, 0, ['decor']); ui.wishes(order, [now.got], [now.at]); if (!at && n === 1) ui.toast(FREE);
+    const done = await play('decor', W.MAKERS.decor, { order, dress: ctx.garment.dress, fix: exits[at].wish, quiet: now.got >= 1, last: picks.every(Boolean) }); if (!done) return;
+    const { trims, decor } = structuredClone(ctx.garment.dress); card.dress = { ...card.dress, trims, decor }; ui.wishes(null); ui.steps(null); G.gala = null; count(); at = picks.findIndex((id) => !id);
+  }
+  const dresses = picks.map((id) => album.find((a) => a.id === id).dress), got = picks.map((id, i) => rate(id, i).got);
+  const walk = await play('show', W.createShow, { exits, dresses, got, cup }); if (!walk) return; ui.prize(null); G.cup = 0;
   const purse = G.save.coins, r = core.finishShow(G.save, dresses); ctx.save = r.save; shell.coins.got('show', G.save.coins - purse, purse); shell.extra.complete(); ui.menu(null); log('event', 'show.done', n + ' total=' + r.total.toFixed(2) + ' coins=' + r.coins);
-  await ask('poster', { photos: walk.photos, exits, dresses, page: showPage({ n, exits, dresses, got: r.got, total: r.total }, core.count(G.save)), coins: r.coins, opened: r.opened }, 'next'); if (!alive()) return;
+  await ask('poster', { photos: walk.photos, exits, dresses, page: showPage({ n, exits, dresses, got: r.got, total: r.total }, core.count(G.save)), coins: r.coins, opened: r.opened, waits: aim && !r.opened.length ? { ...aim, got: r.hearts } : null }, 'next'); if (!alive()) return;
   ctx.audio.music('atelier'); return morning(alive);
 }
 
 // ───────────────────────────── заказ ─────────────────────────────
-function leaveStep() { if (!step) return; const s = step; step = null; G.stepId = null; ctx.ui?.tag?.(null); ctx.coach?.stop?.(); try { s.leave(); } catch (e) { console.error(e); } pointer = null; }   // палец ещё на экране — его жест остался прошлому шагу
+function leaveStep() { if (G.cup && G.cup !== G.run) { G.cup = 0; G.gala = null; ctx.ui.prize(null); ctx.ui.wishes(null); } if (!step) return; const s = step; step = null; G.stepId = null; ctx.ui?.tag?.(null); ctx.coach?.stop?.(); try { s.leave(); } catch (e) { console.error(e); } pointer = null; }   // палец ещё на экране — его жест остался прошлому шагу
 function stepDone(id, info = '') { log('event', 'step.done', id + info); meter.mark(id); meter.done(); if (!core.count(G.save) && TAUGHT[id]) shell.lesson(TAUGHT[id]); }
 
 async function playOrder(order, draft) {
@@ -260,10 +273,10 @@ async function playOrder(order, draft) {
   // Клиентка и платье меняются за занавесом: подмену на глазах игрок видеть не должен.
   const enter = async () => {
     await raise(); if (!alive()) return; ({ garment, stage } = ctx); if (from) await ready(STEPS[from], order); const h = await useHeroine(order.client); if (!alive()) return; h.group.rotation.y = 0; await stage.setScene('atelier', { dur: 0 }); stage.root.visible = true; stage.rig.shot('full', { dur: 0 });
-    h.play('idle', { fade: 0 }); h.face('smile', 0); if (order.turn === 'old') before = await snapBefore(first()); if (!alive()) return;
+    h.play(from ? 'idle' : 'rest', { fade: 0 }); h.face('smile', 0); if (order.turn === 'old') before = await snapBefore(first()); if (!alive()) return;
     await garment.prepare?.(dress); if (!alive()) return; garment.setDress(dress); garment.setState(from === 0 ? (dress.old ? 'sewn' : 'none') : from < 4 ? 'pinned' : 'sewn', { dur: 0 }); audio.music('atelier');
   };
-  const hello = () => { const h = ctx.heroine; h.play('curtsy', { fade: .3 }).then(() => { if (alive() && ctx.heroine === h && !G.stepId) h.play('idle'); }); };
+  const hello = () => { const h = ctx.heroine; h.play('curtsy', { fade: .3 }).then(() => { if (alive() && ctx.heroine === h && !G.stepId) h.play('rest'); }); };      // rest — ждёт вольно: руки где угодно. idle — стоит в своём характере, но рук перед платьем не держит
   G.entering = true; if (G.screen === 'boot') await enter(); else { ui.screen(null); await ui.curtain(enter); } G.entering = false; if (!alive()) return;
   if (!from && !tutorial) hello(); if (!from || ui.holding) { if (!tutorial || ui.holding) await ask('order', { order, draft: !!from }, 'start'); if (!alive()) return; }   // письмо в руках поверх занавеса — за ним и собирался мир
   if (tutorial && !from) { hello(); screenLog('meet', order.id); const said = ui.meet(order); await (G.auto ? Promise.race([said, wait(MAIN.autoWait)]) : said); if (!alive()) return; shell.lesson('wish'); }   // первая клиентка о пожелании говорит сама
@@ -274,7 +287,8 @@ async function playOrder(order, draft) {
   let photo = null;
   for (let k = from; k < STEPS.length; k++) {
     const id = STEPS[k]; if (!steps1.includes(id)) continue; if (k > from) { await ready(id, order); if (!alive()) return; } ctx.save = core.setDraft(G.save, order, k, structuredClone(garment.dress));
-    ui.steps(steps1.indexOf(id), steps1.length, steps1); step = steps[id]; G.stepId = id; screenLog(id, order.id);
+    ui.steps(steps1.indexOf(id), steps1.length, steps1); step = steps[id]; G.stepId = id; if (!k) ctx.heroine.play('idle');      // дальше с ней работают
+    screenLog(id, order.id);
     const p = step.enter({ dress: garment.dress, order, tutorial, from: k > from ? steps1[steps1.indexOf(id) - 1] || null : null, dark: id === 'reveal' ? () => bring(order) : null }); if (G.auto) wait(MAIN.autoWait).then(() => { if (alive() && G.stepId === id) steps[id].auto(); });
     if (steps1[steps1.indexOf(id) + 1] === 'cut') later(() => alive() && stage.prepare?.('table'));      // стол и его бумага ложатся на видеокарту, пока выбирают ткань и силуэт
     const r = (await p) || {}; if (!alive()) return;
@@ -346,14 +360,14 @@ async function mend(order, dress, { wish, step: id }, alive) {
 let pointer = null, spot = [0, 0];                  // шаг слышит один палец; spot — где он был в последний раз
 const fingers = new Set();                          // все пальцы на экране, и на кнопках тоже: пока хоть один лежит, фоновая работа ждёт
 const at = (e) => { const r = cv.getBoundingClientRect(); return (spot = [e.clientX - r.left, e.clientY - r.top]); };
-frame.addEventListener('pointerdown', (e) => { fingers.add(e.pointerId); ctx.audio?.unlock(); meter.touch(e.timeStamp, e.target === cv ? !!step && !F.still : !e.target.closest?.('.l-loading,.l-curtain,#lost')); }, { capture: true });
+frame.addEventListener('pointerdown', (e) => { fingers.add(e.pointerId); if (ctx.ui?.rush?.()) step?.hasten?.(); ctx.heroine?.hush?.(); ctx.audio?.unlock(); meter.touch(e.timeStamp, e.target === cv ? !!step && !F.still : !e.target.closest?.('.l-loading,.l-curtain,#lost')); }, { capture: true });
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => { fingers.delete(e.pointerId); if (t === 'pointercancel') meter.cancel(); }, { capture: true });
 addEventListener('pointermove', (e) => { if (!e.buttons && fingers.size) fingers.delete(e.pointerId); }, { capture: true, passive: true });   // мышь отпустили за окном
 cv.addEventListener('pointerdown', (e) => {
   if (pointer != null || !step || F.still) return;
   pointer = e.pointerId; try { cv.setPointerCapture(e.pointerId); } catch { /* палец уже ушёл */ } step.pointer('down', ...at(e), clock());
 });
-cv.addEventListener('pointermove', (e) => { if (e.pointerId === pointer && step) step.pointer('move', ...at(e), clock()); });
+cv.addEventListener('pointermove', (e) => { if (e.pointerId === pointer && step) ctx.heroine?.hush?.(), step.pointer('move', ...at(e), clock()); });
 /** Последний довод step.pointer — lost: палец забрала система (звонок, жест «домой»), а не поднял игрок. Такой жест ничего не завершает. */
 const release = (e) => { if (e.pointerId !== pointer) return; pointer = null; if (step) step.pointer('up', ...at(e), clock(), e.type !== 'pointerup'); };
 cv.addEventListener('pointerup', release); cv.addEventListener('pointercancel', release); cv.addEventListener('lostpointercapture', release);
@@ -408,7 +422,7 @@ async function boot() {
   if (G.save.album.length) shell.taught(); shell.progress(.2);
   const audio = ctx.audio = createAudio(), ui = ctx.ui = createUI({ root: document.getElementById('ui'), audio, haptic, M: null, core, save: G.save });
   ui.onTag = (id) => { try { step?.wish?.(id); } catch (e) { console.error(e); } };   // открыт ярлык пожелания — шаг показывает, где оно исполняется
-  ui.worn = () => ({ dress: !ctx.garment || ctx.garment.state === 'none' ? null : ctx.garment.dress, open: core.unlocked(G.save, G.order), fresh: core.previousGift(G.save), save: G.save });      // что на ней, что открыто и что подарили вчера — по этому ядро считает совет, а лоток ставит звёздочку
+  ui.worn = () => ({ dress: !ctx.garment || ctx.garment.state === 'none' ? null : ctx.garment.dress, open: core.unlocked(G.save, G.order || G.gala), fresh: core.previousGift(G.save), save: G.save });      // что на ней, что открыто и что подарили вчера — по этому ядро считает совет, а лоток ставит звёздочку
   ui.onPicture = (v) => F.mode(v); ui.onPrefs = prefs; prefs(); ctx.coach = ui.coach = createCoach({ root: frame, audio, haptic }); ui.learn = ctx.learn; if (hash.has('perf')) createStrip(frame, meter, () => 'картинка/ткань ' + F.label + ' · ' + size);
   const seat = () => { const s = shell.inset(); if (s) ui.inset?.(s); fit(); }; seat(); shell.listen('viewport', seat);
   shell.listen('pause', () => F.stop('ad')); shell.listen('resume', () => F.go('ad')); shell.listen('back', () => !!ui.back?.());
@@ -418,7 +432,7 @@ async function boot() {
   const mail = core.draftOrder(G.save) || core.nextOrder(G.save) || core.freeOrder(G.save), look = (f) => new Promise((r) => { const im = new Image(); im.onload = im.onerror = () => r(shell.progress(k += .7 / all.length)); im.src = new URL('../../../a/e8a95f0a/' + f, import.meta.url).href; }), all = [...TABLE, 'heroines/' + mail.client + '/portrait.webp', ...(mail.scene ? ['plates/' + mail.scene + '.webp'] : [])]; let k = .2;
   await Promise.race([Promise.all([...all.map(look), ...[...FONTS, '20px "Hand ' + mail.client[0].toUpperCase() + mail.client.slice(1) + '"'].map((f) => document.fonts?.load(f, 'Aa').catch(() => 0))]), new Promise((r) => setTimeout(r, MAIN.lay))]);
   desk(); await new Promise((r) => { let n = 0; const t = setTimeout(r, 300), go = () => (++n > 2 ? (clearTimeout(t), r()) : requestAnimationFrame(go)); go(); });    // конверт на экране
-  open(); log('event', 'desk', Math.round(performance.now()) + ' мс от перехода, свои ' + Math.round(performance.now() - T0)); setTimeout(() => raise().catch(lost), MAIN.rise);
+  open(); log('event', 'desk', Math.round(performance.now()) + ' мс от перехода, свои ' + Math.round(performance.now() - T0)); if (!fresh()) setTimeout(() => raise().catch(lost), MAIN.rise);
   /** Игра видна и слышит палец. */
   function open() { G.ready = true; G.readyAt = clock(); meter.mark('ready'); shell.ready(); window.__ready = true; letGo(); }
 }
@@ -429,7 +443,7 @@ function raise() {
   return raising ||= (async () => {
     const T0 = performance.now(), marks = []; let prev = T0; const mark = (name) => { const n = performance.now(); marks.push(name + ' ' + Math.round(n - prev)); prev = n; }, jumpTo = jumpOrder(), who = jumpTo?.client || (core.draftOrder(G.save) || core.nextOrder(G.save))?.client || host();
     for (const u of window.TWIRL_WORLD || []) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));      // модули мира просим разом, а не по цепочке
-    for (const f of ['plates/plates.json', 'plates/atelier.webp', ...['fit.json', 'model.glb'].map((x) => 'heroines/' + who + '/' + x)]) file(f);
+    for (const f of ['ui/curtain.webp', 'plates/plates.json', 'plates/atelier.webp', ...['fit.json', 'model.glb'].map((x) => 'heroines/' + who + '/' + x)]) file(f);      // занавес — первым: он закроется раньше, чем приедет остальное
     W = await import('./world.js'); mark('код'); const w = frame.clientWidth, h = frame.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, MAIN.dprMax), { ui } = ctx;
     const plan = F.plan({ reset: hash.has('reset') }), stage = ctx.stage = await W.createStage({ canvas: cv, w, h, dpr, rung: plan.rung, safe: shell.safe, calm: ctx.calm, hurry: eager }); stage.calm = ctx.calm; size = ''; fit(); mark('stage');
     const M = ctx.M = await W.createMaterials(stage); ui.M = M; mark('materials');

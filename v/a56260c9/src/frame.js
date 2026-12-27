@@ -4,11 +4,11 @@
 //   F.plan({ reset })            до createStage: с какой ступени начать → { rung, load }
 //   F.start(stage, garment)      первый кадр нарисован — дальше сами
 //   F.clock()                    время игры, с: стоит, пока вкладка спрятана или картинка потеряна
-//   F.stop(why) · F.go(why)      причин может быть несколько сразу: 'hidden', 'lost', 'ad' — игра идёт, когда ушли все
+//   F.stop(why) · F.go(why)      причин может быть несколько сразу: 'hidden', 'lost', 'ad' — игра идёт, когда ушли все. С 'hidden' и 'ad' стоит и подготовка впрок; с 'lost' идёт: картинку как раз собирают заново
 //   F.drive(sec) · F.skip(dt)    прогон без экрана · сдвинуть часы, ничего не считая
 //   F.mode('auto'|'rich'|'smooth')
 import { PACE, createPace, guess } from './pace.js';
-import { clamp, log } from './util.js';
+import { clamp, halt, log } from './util.js';
 
 const FRAME = {
   dtMax: .05,         // с: длиннее кадр не бывает — физика и анимация не прыгают после паузы
@@ -58,8 +58,9 @@ export function createFrame({ logic, draw, meter, live, heavy, free, onStop, onG
 
   // ───────────── остановка ─────────────
   /** onStop(r, first) — first: игра шла и встала. onGo(r, run) — run: причин больше нет, пошла. */
-  function stop(r) { if (why.has(r)) return; const first = !why.size; why.add(r); if (first) { stood = real(); if (on) { keep(false); meter.keep(); } } onStop?.(r, first); }
-  function go(r) { if (!why.delete(r)) return; const run = !why.size; if (run) { shift -= real() - stood; stood = null; lastT = clock(); lastMs = 0; asked = null; P?.reset(); if (on) keep(true); } onGo?.(r, run); }
+  const rest = () => halt([...why].some((r) => r !== 'lost'));
+  function stop(r) { if (why.has(r)) return; const first = !why.size; why.add(r); rest(); if (first) { stood = real(); if (on) { keep(false); meter.keep(); } } onStop?.(r, first); }
+  function go(r) { if (!why.delete(r)) return; rest(); const run = !why.size; if (run) { shift -= real() - stood; stood = null; lastT = clock(); lastMs = 0; asked = null; P?.reset(); if (on) keep(true); } onGo?.(r, run); }
 
   return {
     clock, skip, stop, go, bench, get ms() { return ms; }, get still() { return stood != null; }, get pace() { return P?.state; }, get rung() { return P?.rung ?? 0; }, get load() { return P?.load ?? 0; }, get label() { return label(); },

@@ -20,6 +20,12 @@ export function log(kind, name, info = '') {
   console.log('[game] ' + JSON.stringify({ t: +((performance.now() - T0) / 1000).toFixed(3), kind, name, info: String(info) }));
 }
 
+// Пауза для всего, что готовится впрок: программы, места, картинки. Ролик, родное окно или фон — встаёт вместе с игрой и потом идёт с того же места. Включает frame.js, ждут shaders/prove.js, shaders/turn.js и stage.lull.
+let shut = null, open = null;
+export const halt = (on) => { if (on) shut ||= new Promise((r) => { open = r; }); else if (shut) { shut = null; open(); } };
+/** Дождаться конца паузы. Паузы нет — сразу. */
+export const going = async () => { while (shut) await shut; };
+
 /** Язык: ?lang=ru|en → сохранённый выбор → язык устройства. */
 const LANG_KEY = 'twirl-atelier.lang';
 let _lang = null;

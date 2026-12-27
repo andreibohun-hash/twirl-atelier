@@ -168,6 +168,7 @@ function* build({ stage, M, heroine }, ahead = false) {
   function cover() {
     laidOn(); if (hero && hero.cover) { if (on.top) { const k = shoulderOf(D), R = (y, u) => bodice.r(y, u); for (let i = 0; i < 64; i++) NECK[i] = neckHeight(i / 64, D.w, D.neckDepth, k, body.L, R) - .012; } COV.top = on.top ? NECK : null; COV.bottom = on.low ? hemOf(D.len, body.L).y : null; COV.sleeve = on.top ? D.sleeve : 0; COV.drop = D.drop; hero.cover(COV); }
     if (hero && hero.arms) hero.arms(state === 'none' ? 0 : smooth(.35, 1, D.full) * (1 - .6 * D.flareAt));
+    if (hero && hero.calm) hero.calm(on.low ? smooth(.66, .36, hemOf(D.len, body.L).y) : 0);      // под длинной юбкой она переступает мягче: подол не разгоняется, край верхней юбки не заворачивается
   }
 
   // развёртка юбки: клинья с долевой посередине; x — метры поперёк ткани, y — метры вниз от талии. Длины — покоя самой ткани: на складках столбцы разной ширины, и рисунок их не чувствует
