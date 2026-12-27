@@ -29,6 +29,7 @@ const R = {
   press: 0.09,         // палец лежит столько — снимаем, не дожидаясь отрыва
   side: [.5, .8],      // рад — настолько вполоборота для кнопки камеры всё ещё «лицом»: стоит; кружится — тогда снимает сразу
   pose: 0.42,          // кнопка, она стоит: успевает встать в позу
+  land: [.2, .5, 6],   // докрутилась — встаёт в позу: доля хода, с которой; за сколько; сколько держит, потом снова переминается
   turn: [.55, .3],     // кнопка, она отвернулась: успевает довернуться; время ещё не разогналось после рамки — подождём её, но не дольше
   cry: 0.8,            // оборотов — и у неё вырывается реплика
 };
@@ -55,12 +56,12 @@ export function onSkirt(ctx, twirl) {
 export function createReveal(ctx) {
   const twirl = createTwirl(ctx, { base: 'reveal' }), snap = createSnap(ctx), timers = createTimers(), talk = createTalk(ctx), speed = createSpeed(), flirt = createFlirt(ctx), cp = new THREE.Vector3(), ca = new THREE.Vector3(), gaze = new THREE.Vector3(), wind = new THREE.Vector3(), rim = {};
   // off → sewn (со стола — к ней) → stage (занавес) → walk → play (поклон, твирл, на пике — рамка) → aim (кнопка камеры) → photo (вспышка, открытка)
-  let shots = 0, run = 0, phase = 'off', t0 = 0, done = null, again = false, order = null, tutorial = false, crowd = null, hum = 0, humTo = 0, shown = false, spun = false, greet = false, early = 0, urged = false, px = 100, clock = 0, due = 0, held = null, calm = -1, grace = -1, soon = null, posed = false, ready = false, slowed = false, url = null, missed = false, seen = 0, frozen = 0, under = false, spoiled = false, hurry = null, hasty = false, press = null;      // missed — рамка ушла непойманной: рука позовёт закружить ещё; frozen — когда замер первый кадр; under — снято, а палец ещё лежит; spoiled — его отняла система: кадра не было
+  let shots = 0, stood = 0, tLand = 0, run = 0, phase = 'off', t0 = 0, done = null, again = false, order = null, tutorial = false, crowd = null, hum = 0, humTo = 0, shown = false, spun = false, greet = false, early = 0, urged = false, px = 100, clock = 0, due = 0, held = null, calm = -1, grace = -1, soon = null, posed = false, ready = false, slowed = false, url = null, missed = false, seen = 0, frozen = 0, under = false, spoiled = false, hurry = null, hasty = false, press = null;      // missed — рамка ушла непойманной: рука позовёт закружить ещё; frozen — когда замер первый кадр; under — снято, а палец ещё лежит; spoiled — его отняла система: кадра не было
   const free = (c, dur) => ctx.stage.rig.free(cp.set(...c.pos), ca.set(...c.at), c.fov, dur), finish = (r) => { const f = done; done = null; f?.(r); };
   const need = (id) => !!ctx.learn?.need?.(id), novice = () => (ctx.save?.album?.length ?? R.novice) < R.novice;
 
   function enter(p) {
-    const r = ++run, { stage, ui, audio, heroine: h, garment } = ctx, alive = () => r === run; order = p.order; again = !!p.again; tutorial = !!p.tutorial; stage.root.visible = true; shown = posed = ready = spun = under = spoiled = greet = urged = missed = false; early = 0; hasty = false; press = null; tutor.begin(); url = held = soon = hurry = null; calm = grace = -1; phase = 'stage'; timers.clear(); twirl.reset(); talk.begin(order);
+    const r = ++run, { stage, ui, audio, heroine: h, garment } = ctx, alive = () => r === run; order = p.order; again = !!p.again; tutorial = !!p.tutorial; stage.root.visible = true; stood = 0; h.figure?.((ctx.save?.album || []).filter((a) => a.client === h.id).length); shown = posed = ready = spun = under = spoiled = greet = urged = missed = false; early = 0; hasty = false; press = null; tutor.begin(); url = held = soon = hurry = null; calm = grace = -1; phase = 'stage'; timers.clear(); twirl.reset(); talk.begin(order);
     const result = new Promise((res) => { done = res; }), [, wx, wz, gust] = PLACE[order.scene] || PLACE.atelier; stage.prepare?.(order.scene); twirl.onPeak = (k, sec) => { humTo = .55 + .4 * k; timers.after(1.4, () => { humTo = .3; }); if (sec && twirl.hunt) offer(sec); };
     twirl.hunt = again && !p.retake ? null : need('snap') ? R.teach : novice() ? R.patient : R.catch; snap.onAgain = retake; snap.onTake = take;
     if (again) { h.play('idle'); h.face('joy', .3); h.group.position.set(0, 0, 0); stage.rig.shot('reveal', { dur: .8 }); twirl.strew(order.scene); hear(.3); play(); return result; }
@@ -114,7 +115,7 @@ export function createReveal(ctx) {
   /** Затвор без рамки: только что закрылась или она вполоборота — снимает сразу; стоит — встанет в позу; отвернулась — довернётся лицом. */
   function photo() {
     if (phase !== 'play') return; const h = ctx.heroine, still = Math.abs(twirl.omega) < 1, near = Math.abs(twirl.off) < R.side[still ? 0 : 1]; if (snap.on || clock < grace || near && !still) return shoot();
-    phase = 'aim'; soon = null; talk.hush(); greet = false; h.look(near ? ctx.stage.camera.position : null); h.face('joy', 1.4); snap.open(clock); if (near) { posed = true; h.play(pose(), { fade: .34 }); due = clock + R.pose; } else { h.play('idle', { fade: .2 }); ctx.slow?.(1, 0); twirl.face(R.turn[0]); due = clock + R.turn[0]; }
+    phase = 'aim'; soon = null; talk.hush(); greet = false; h.look(near ? ctx.stage.camera.position : null); h.face('joy', 1.4); snap.open(clock); if (near && posed) due = Math.max(clock + .1, tLand + R.land[1]); else if (near) { posed = true; h.play(pose(), { fade: .34 }); due = clock + R.pose; } else { h.play('idle', { fade: .2 }); ctx.slow?.(1, 0); twirl.face(R.turn[0]); due = clock + R.turn[0]; }
   }
   function take() { if (!snap.landed || !url) return; snap.take(); finish({ photo: url }); }
   /** «Ещё раз»: открытка улетела, она снова под пальцем. */
@@ -152,6 +153,8 @@ export function createReveal(ctx) {
     if (phase === 'walk') { const p = h.group.position, left = -p.z, v = R.walk * (urged || bot ? R.hurry * (bot ? 1.5 : 1) : 1) * (.32 + .68 * smooth(0, R.soft, left)); p.z = Math.min(0, p.z + v * dt); if (left < .3 && left + v * dt >= .3) h.play('idle', { fade: .45 }); flirt.update(now); if (p.z >= -.004) arrive(); }
     if (phase === 'play') {
       if (!t0) t0 = now; if (greet && twirl.mode !== 'rest') { greet = false; h.look(null); h.play('idle', { fade: .2 }); } twirl.update(dt, now); if (twirl.swipes && !spun) { spun = true; tutor.done('twirl'); } if (missed && twirl.swipes !== seen) { missed = false; tutor.done('again'); } if (!missed) seen = twirl.swipes;
+      if (posed && (twirl.swipes !== stood || now - tLand > R.land[2])) { posed = false; h.play('idle', { fade: .5 }); }
+      if (twirl.swipes !== stood && twirl.mode !== 'push' && twirl.power < R.land[0] && !snap.on && !soon && !held) { stood = twirl.swipes; posed = true; tLand = now; h.play(pose(), { fade: R.land[1] }); }      // как в танце: последний оборот кончается позой
       if (soon) { if (twirl.swipes !== soon.n) miss(); else if (Math.abs(twirl.off) < R.open[0] && snap.seen() || now > soon.by) frame(); }
       if (snap.on && !snap.till) ctx.slow?.(R.freeze[0], .3); if (held) { if (now - held.t > R.press) shoot(true); } else if (snap.on && !snap.till) { if (now - frozen > R.freeze[1]) miss(0, true); } else if (snap.on && now > snap.till) miss(R.late, true);
       if (!again && !snap.on && !soon && twirl.swipes && (calm >= 0 && now - calm > .35 || twirl.turns > 2) && twirl.turns > R.cry) talk.say('twirl');

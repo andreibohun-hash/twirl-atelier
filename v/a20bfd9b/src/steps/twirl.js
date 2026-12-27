@@ -270,7 +270,7 @@ export function createTwirl(ctx, { base = 'full', shy = false, title = base === 
     if (against) { const n = w + v * TWIRL.brake; if (Math.abs(n) < 2.4 || n * w > 0 && Math.abs(n) < TWIRL.min * .7) { wGoal = 0; mode = 'brake'; return; } wGoal = n * w > 0 ? n : Math.sign(n) * Math.max(TWIRL.min, Math.abs(n)); }
     else wGoal = Math.sign(v) * Math.min(TWIRL.max, Math.max(TWIRL.min, 3.4 + TWIRL.gain * Math.abs(v), same ? Math.abs(w) + TWIRL.again : 0));
     if (!cam && now > backAt && api.base === 'full') { const c = ctx.stage.camera; c.getWorldDirection(A); lift = c.position.y - A.y * c.position.z / A.z - ctx.stage.SHOTS.full.at[1]; }      // титул держит кадр ниже обычного — вернёмся туда же
-    if (!wake.on) wake.strew(ctx.stage.sceneId, .5); wGoal = clamp(wGoal, -TWIRL.max, TWIRL.max); mode = 'push'; peaked = false; flareTop = lushTop = 0; tSwipe = now; if (!shown) { swipes++; tutor?.done('spin0'); } call = true; roof = STRIP + notchOf(ctx) + 4; twin = !!ctx.garment.paths?.().some((p) => p.id === 'over');
+    if (!wake.on) wake.strew(ctx.stage.sceneId, .5); wGoal = clamp(wGoal, -TWIRL.max, TWIRL.max); mode = 'push'; peaked = false; flareTop = lushTop = 0; tSwipe = now; ctx.heroine.figure?.(); if (!shown) { swipes++; tutor?.done('spin0'); } call = true; roof = STRIP + notchOf(ctx) + 4; twin = !!ctx.garment.paths?.().some((p) => p.id === 'over');
     ctx.audio?.play('whoosh', { gain: .5 + .5 * Math.abs(wGoal) / TWIRL.max, rate: .8 + .04 * Math.abs(wGoal) }); ctx.haptic?.('pop'); log('event', 'twirl', 'w=' + wGoal.toFixed(1));
   }
   function pointer(type, x, y, now, lost) {

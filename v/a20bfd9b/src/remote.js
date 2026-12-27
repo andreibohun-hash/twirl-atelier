@@ -80,8 +80,8 @@ export function applyRemote(sdk) {
   CFG.show.first.bonus = integer(pf => pf.config.get("first_show_bonus_coins", 40), 0, 300); // Первый показ, доплата за образы, максимум.
   CFG.show.later.fee = integer(pf => pf.config.get("show_fee_coins", 170), 1, 500); // Следующие показы, гарантированный гонорар.
   CFG.show.later.bonus = integer(pf => pf.config.get("show_bonus_coins", 60), 0, 300); // Следующие показы, доплата за образы, максимум.
-  CFG.show.hearts[0] = integer(pf => pf.config.get("first_show_prize_hearts", 1), 1, 3); // Первый показ, сколько сердец зала открывают приз.
-  CFG.show.hearts[1] = integer(pf => pf.config.get("show_prize_hearts", 2), 1, 3); // Следующие показы, сколько сердец зала открывают приз.
+  CFG.show.hearts[0] = integer(pf => pf.config.get("first_show_prize_hearts", 2), 1, 3); // Первый показ, сколько сердец зала открывают приз.
+  CFG.show.hearts[1] = integer(pf => pf.config.get("show_prize_hearts", 3), 1, 3); // Следующие показы, сколько сердец зала открывают приз.
 
   CFG.lessons.mailAfter = integer(pf => pf.config.get("mail_unlock_level", 5), 1, 50) - 1; // Первое утро с двумя письмами.
   CFG.lessons.shop = integer(pf => pf.config.get("shop_unlock_level", 3), 1, 50); // Открыть ценники на полке.

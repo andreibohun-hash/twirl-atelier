@@ -24,6 +24,7 @@ const MAIN = {
   rise: 420,          // мс: письмо легло на стол — и мир начинает собираться (вернувшемуся; в первый запуск — с касанием письма, см. fresh)
   lay: 2500,          // мс: дольше картинок и шрифтов стола не ждём
   autoWait: 0.7,      // с: пауза бота перед ответом на экран
+  hello: 1.9,         // с: сколько клиентка машет, когда вошла
   photo: [600, 800],  // px: снимок в альбом
   before: [540, 720], // px: снимок «было» у переделки: на карточке и в газете он вдвое меньше нового
   photoKeep: 24,      // сколько снимков хранить
@@ -229,7 +230,7 @@ async function morning(alive, props = { page: null }) {
 
 // ───────────────────────────── показ ─────────────────────────────
 /** Перед показом открыта вся отделка ателье. */
-const FREE = { ru: 'Костюмерная: бери что угодно!', en: 'The wardrobe is open: take anything!' };
+const FREE = { ru: 'Последний штрих: бери что угодно!', en: 'One last touch: take anything!' };
 /** Цель под письмами: сколько платьев до показа и какие слова нужны. has — лучшее попадание среди платьев альбома, остальное ещё предстоит сшить. */
 function goal({ n, left, exits }) {
   const album = (G.save.album || []).filter((a) => a.dress); return exits.length ? { left, prize: core.prize(G.save), exits: exits.map((e) => ({ ...e, has: Math.max(0, ...album.map((a) => core.fits(a.dress, e.wish).got)) })), ...(n === 1 && { of: core.CFG.show.every, shots: albumItems().slice(0, core.CFG.show.every - left).reverse().map((a) => a.photo || null) }) } : null;      // первый показ: слова ещё не говорят ничего — считаем снимками
@@ -244,12 +245,12 @@ async function playShow({ n, exits }) {
     const r = await p; if (!alive()) return null; stepDone(id); leaveStep(); return r || {};
   };
   ui.menu(async () => { const a = await settings(true); if (a === 'home') title(); else if (a !== 'reset' && G.stepId) screenLog(G.stepId); });
-  const aim = core.prize(G.save), album = albumItems().filter((a) => a.dress).map(({ id, dress, photo, client }) => ({ id, dress, photo, client })), cup = ui.prize(aim), rate = (id, i) => core.fits(album.find((a) => a.id === id).dress, exits[i].wish); let picks = exits.map(() => null), at = 0; G.cup = run;      // приз убирает следующая партия
+  const aim = core.prize(G.save), album = albumItems().filter((a) => a.dress).map(({ id, dress, photo, client }) => ({ id, dress, photo, client })), cup = ui.prize(aim), rate = (id, i) => core.fits(album.find((a) => a.id === id).dress, exits[i].wish); let picks = exits.map(() => null), at = 0, told = false; G.cup = run;      // приз убирает следующая партия
   const count = (list = picks) => { cup?.set(list.reduce((s, id, i) => s + (id ? rate(id, i).got : 0), 0)); }; ctx.M.preload(core.shelf(G.save, core.wardrobe(G.save, exits[0], album[0].dress), 'decor').filter(artOf)).catch(() => {});
   while (at >= 0) {
     const fit = await play('fitting', W.createFitting, { exits, album, picks, at, onPicks: count }); if (!fit) return; ({ picks, at } = fit);
     const card = album.find((a) => a.id === picks[at]), order = core.wardrobe(G.save, exits[at], card.dress), now = rate(card.id, at); if (!fit.worn) { await ctx.swap(exits[at].client, card.dress); if (!alive()) return; }
-    G.gala = order; ui.steps(null, 0, ['decor']); ui.wishes(order, [now.got], [now.at]); if (!at && n === 1) ui.toast(FREE);
+    G.gala = order; ui.steps(null, 0, ['decor']); ui.wishes(order, [now.got], [now.at]); if (!told) { told = true; ui.toast(FREE); }
     const done = await play('decor', W.MAKERS.decor, { order, dress: ctx.garment.dress, fix: exits[at].wish, quiet: now.got >= 1, last: picks.every(Boolean) }); if (!done) return;
     const { trims, decor } = structuredClone(ctx.garment.dress); card.dress = { ...card.dress, trims, decor }; ui.wishes(null); ui.steps(null); G.gala = null; count(); at = picks.findIndex((id) => !id);
   }
@@ -276,7 +277,7 @@ async function playOrder(order, draft) {
     h.play(from ? 'idle' : 'rest', { fade: 0 }); h.face('smile', 0); if (order.turn === 'old') before = await snapBefore(first()); if (!alive()) return;
     await garment.prepare?.(dress); if (!alive()) return; garment.setDress(dress); garment.setState(from === 0 ? (dress.old ? 'sewn' : 'none') : from < 4 ? 'pinned' : 'sewn', { dur: 0 }); audio.music('atelier');
   };
-  const hello = () => { const h = ctx.heroine; h.play('curtsy', { fade: .3 }).then(() => { if (alive() && ctx.heroine === h && !G.stepId) h.play('rest'); }); };      // rest — ждёт вольно: руки где угодно. idle — стоит в своём характере, но рук перед платьем не держит
+  const hello = () => { const h = ctx.heroine; h.play('wave'); wait(MAIN.hello).then(() => { if (alive() && ctx.heroine === h && !G.stepId && h.stance === 'wave') h.play('rest'); }); };   // машет рукой: реверанс — для платья, без юбки он выглядит приседанием      // rest — ждёт вольно: руки где угодно. idle — стоит в своём характере, но рук перед платьем не держит
   G.entering = true; if (G.screen === 'boot') await enter(); else { ui.screen(null); await ui.curtain(enter); } G.entering = false; if (!alive()) return;
   if (!from && !tutorial) hello(); if (!from || ui.holding) { if (!tutorial || ui.holding) await ask('order', { order, draft: !!from }, 'start'); if (!alive()) return; }   // письмо в руках поверх занавеса — за ним и собирался мир
   if (tutorial && !from) { hello(); screenLog('meet', order.id); const said = ui.meet(order); await (G.auto ? Promise.race([said, wait(MAIN.autoWait)]) : said); if (!alive()) return; shell.lesson('wish'); }   // первая клиентка о пожелании говорит сама
@@ -445,7 +446,7 @@ function raise() {
     for (const u of window.TWIRL_WORLD || []) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: u }));      // модули мира просим разом, а не по цепочке
     for (const f of ['ui/curtain.webp', 'plates/plates.json', 'plates/atelier.webp', ...['fit.json', 'model.glb'].map((x) => 'heroines/' + who + '/' + x)]) file(f);      // занавес — первым: он закроется раньше, чем приедет остальное
     W = await import('./world.js'); mark('код'); const w = frame.clientWidth, h = frame.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, MAIN.dprMax), { ui } = ctx;
-    const plan = F.plan({ reset: hash.has('reset') }), stage = ctx.stage = await W.createStage({ canvas: cv, w, h, dpr, rung: plan.rung, safe: shell.safe, calm: ctx.calm, hurry: eager }); stage.calm = ctx.calm; size = ''; fit(); mark('stage');
+    const plan = F.plan({ reset: hash.has('reset') }), stage = ctx.stage = await W.createStage({ canvas: cv, w, h, dpr, rung: plan.rung, safe: shell.safe, calm: ctx.calm, hurry: eager }); stage.calm = ctx.calm; stage.onScene(() => ctx.ui?.swept?.()); size = ''; fit(); mark('stage');
     const M = ctx.M = await W.createMaterials(stage); ui.M = M; mark('materials');
     await turn(); await useHeroine(who); await turn(); mark('heroine');
     const o = { stage, M, heroine: ctx.heroine }, garment = ctx.garment = W.growGarment ? await W.growGarment(o, turn) : W.createGarment(o); stage.root.add(garment.group); await turn(); if (garment.ready) await garment.ready; mark('garment');
