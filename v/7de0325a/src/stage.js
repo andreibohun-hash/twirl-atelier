@@ -2,7 +2,7 @@
 // Порядок кадра: буфер пола (тень и контакт прошлого кадра) → контакт снизу или отражение, через кадр → карта тени → сцена в HDR (MSAA) → сияние, тон, цвет.
 // Место действия вращается вместе с камерой (yaw кадра): задник, свет и отражения всегда «как снято», а платье поворачивается к нам.
 import * as THREE from 'three';
-import { clamp, damp, log, smooth } from './util.js';
+import { clamp, damp, going, log, smooth } from './util.js';
 import { createFx } from './fx.js';
 import { createRooms, dirOf } from './shaders/env.js';
 import { createSet, CONTACT_H, GANTRY } from './shaders/set.js';
@@ -118,7 +118,7 @@ export async function createStage({ canvas, w, h, dpr = Math.min(globalThis.devi
   function dropPlates(keep) { for (const p of plates.values()) if (p.tex && !keep.includes(p.id)) { p.tex.dispose(); p.tex.image?.close?.(); p.bok?.dispose(); p.tex = p.bok = null; } }
 
   // Всё, что готовится заранее, ждёт покоя: рука не на экране, камера стоит. Место уже нужно (rush) — не ждёт ничего.
-  const lull = async () => { const till = performance.now() + LULL_MS; while (!rush && !dead && !stage.calm() && performance.now() < till) await tick(); };
+  const lull = async () => { await going(); const till = performance.now() + LULL_MS; while (!rush && !dead && !stage.calm() && performance.now() < till) await tick(); };
   /** Комнаты места: своя и, на показе, вторая — под луч. */
   const roomsOf = (id) => (PLACES[id].beam ? [[id, PLACES[id]], [id + '.beam', PLACES[id].beam]] : [[id, PLACES[id]]]); let next = null;
   async function furnish(id) { for (const [k, p] of roomsOf(id)) if (!rooms.has(k)) { await lull(); if (!dead) await rooms.grow(k, p, turn); } }

@@ -1545,7 +1545,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
         return true;
       }
       /** Вещи лежат по бокам от строки над письмами, у края газеты; без газеты — вровень со знаком ателье. */
-      const layThings = (on) => { if (!mail || !P) return; const top = mail.ask ? mail.ask.offsetTop + mail.ask.offsetHeight / 2 - 38 * K : mail.el.offsetTop - 74 * K; for (const x of things) { if (on) x.style.top = top.toFixed(1) + 'px'; x.classList.toggle('on', on); } };
+      const layThings = (on) => { if (!mail || !P) return; const top = mail.ask ? mail.ask.offsetTop + mail.ask.offsetHeight / 2 - 38 * K : mail.el.offsetTop - 74 * K; for (const x of things) { x.classList.add('slim'); if (on) x.style.top = top.toFixed(1) + 'px'; x.classList.toggle('on', on); } };      // между газетой и письмами тесно: альбом и катушка здесь мельче
       const toMail = () => { clearTimeout(autoT); phase = 'pick'; pg.back = null; at = now ? -1e9 : performance.now(); P?.tuck(() => mail.top()); layThings(true); if (now) mail.show(true); else after(P ? M.mail : 0, () => { if (phase === 'pick') mail.show(); }); if (!lesson() || !guide(true)) nod(); };
       const toPaper = () => { phase = 'again'; pg.back = toMail; clearTimeout(nodT); hush(); P.spread(); mail.peep(); layThings(false); };
       // касание где угодно; первые полсекунды — ещё с прошлого экрана

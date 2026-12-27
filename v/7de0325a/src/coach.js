@@ -234,7 +234,7 @@ export function createCoach({ root, audio = null, haptic = null, raf = true }) {
     for (let i = 0; i < G.n; i++) { const b = i / G.n * TAU + .35 * (i % 2), r = lerp(12, G.r * (i % 2 ? 1 : .78), a) * K, s = (i % 2 ? 6.5 : 4.5) * z * K, x = c + Math.cos(b) * r, y = c + Math.sin(b) * r + 10 * q * q; sg.globalAlpha = 1; for (const [m, col] of [[1.5, 'rgba(120,72,20,.45)'], [1, '#ffe9a9']]) { sg.fillStyle = col; sg.beginPath(); for (let j = 0; j < 8; j++) { const e = b + j * TAU / 8, d = s * m * (j % 2 ? .3 : 1); sg[j ? 'lineTo' : 'moveTo'](x + Math.cos(e) * d, y + Math.sin(e) * d); } sg.fill(); } }
   }
   function tick(dt) {
-    now += dt; if (L && !shown && !fingers.size && now >= L.due && (ready || !L.hand || now - L.due > LATE)) { if (covered()) L.due = now + .3; else begin(); } else if (shown && L) { if (root.clientWidth !== W || root.clientHeight !== H) { fit(); place(); } if (covered()) { hide(); if (L) L.due = now + .3; } else { if (fresh) settle(); if (shown && L) advance(dt); } }
+    now += dt; if (L && !shown && !fingers.size && now >= L.due && (ready || !L.hand || now - L.due > LATE)) { if (covered()) L.due = now + .3; else begin(); } else if (shown && L) { if (root.clientWidth !== W || root.clientHeight !== H || covered()) { hide(); if (L) L.due = now + .3; } else {      /* экран сменил размер — урок начинается заново: и путь руки, и место слов меряются по новой картинке */ if (fresh) settle(); if (shown && L) advance(dt); } }
     if (bye > 0 && !shown) { bye -= dt; show.style.opacity = clamp(bye / COACH.dusk.out).toFixed(3); if (bye <= 0) show.style.display = 'none'; } if (glint) glow(dt);
   }
   function wake() { if (raf && !on) { on = true; last = performance.now(); id = requestAnimationFrame(loop); } }

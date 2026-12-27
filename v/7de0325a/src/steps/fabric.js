@@ -427,7 +427,7 @@ export const onMedal = (ctx, id) => ({ id: 'ask', key: id, soft: true, hand: 'ta
 export const NEXT_WAIT = 3;
 
 // ───────────────────────────── шаг ─────────────────────────────
-const WORDS = { mood: { ru: 'Возьми нежную ткань', en: 'Pick a tender fabric' }, near: { ru: 'Возьми ту, что ближе', en: 'Pick a closer match' }, pull: { ru: 'Потяни ткань на неё', en: 'Pull it onto her' }, guess: { ru: 'Лицо подскажет', en: 'Her face will tell' } };
+const WORDS = { mood: { ru: 'Возьми нежную ткань', en: 'Pick a tender fabric' }, near: { ru: 'Возьми ткань с биркой', en: 'Pick a tagged fabric' }, pull: { ru: 'Потяни ткань на неё', en: 'Pull it onto her' }, guess: { ru: 'Лицо подскажет', en: 'Her face will tell' } };
 /** Коснулись значка части — на миг подпись: выбираем не фасон, а куда ляжет ткань. */
 const NAMED = { all: { ru: 'Ткань на всё платье', en: 'Whole dress fabric' }, skirt: { ru: 'Ткань на юбку', en: 'Skirt fabric' }, bodice: { ru: 'Ткань на лиф', en: 'Bodice fabric' }, sleeve: { ru: 'Ткань на рукава', en: 'Sleeve fabric' } };
 /** Первый заказ: печати нет, исполнила пожелание — столько секунд радуется, и шаг кончается сам. Урок характера: ярлык открывается через open с. */
@@ -492,10 +492,10 @@ export function createFabric(ctx) {
   /** Сперва — нужный кусок платья. */
   const onPart = (id) => ({ id: 'part', key: id, soft: true, hand: 'tap', path: () => { const b = spotOf(ctx, `.l-chips .chip[data-id="${id}"]`); return b && [midOf(b)]; } });
   /** Чем характер w сдвинуть к пожеланию: { id, part } — рулон из совета, что на виду. id: null — подходящий есть, но за краем; null — ткань тут не поможет. */
-  function softer(w) { const a = ctx.core.advice(dressed ? ctx.garment.dress : null, order, w, 'fabric', open()), to = dressed ? a.part : 'all', here = onView(); return a.now.length && to === (dressed ? part : 'all') ? { id: a.now.find((id) => here.includes(id)) || null, part: to } : null; }
-  /** Характер: ярлык со шкалой открыт сам; рука несёт к ней ткань, что сдвинет его к пожеланию, — у самой фигуры булавка идёт к золотому. Ход у ярлыка свой, плавный: ставим её один раз, а не каждый кадр. */
-  function leaning(w, { id, part: to }) {
-    const i = order.wishes.indexOf(w), d = dressed ? ctx.garment.dress : ctx.core.startDress(order), at = (q) => ctx.core.evaluate(q, order).wishes[i].at, v0 = memo.at[i] ?? (dressed ? at(d) : 0), v1 = at({ ...d, fabric: ctx.core.swap(d, order, to, id) }), put = (v) => { if (v === pinned) return; pinned = v; const all = order.wishes.map((_, j) => memo.at[j]); all[i] = v; ctx.ui.wishes(order, memo.got, all, undefined, memo.heat); }, q = pulling(() => id, w, TO[to]); let pinned = memo.at[i];
+  function softer(w) { const a = ctx.core.advice(dressed ? ctx.garment.dress : null, order, w, 'fabric', open()), to = dressed ? a.part : 'all', here = onView(); return a.now.length && to === (dressed ? part : 'all') ? { id: a.now.find((id) => here.includes(id)) || null, part: to, side: a.side } : null; }
+  /** Характер: ярлык со шкалой открыт сам; рука несёт к ней ткань, что сдвинет его к пожеланию, — у самой фигуры булавка идёт к золотому. На ней ещё ничего — булавка выезжает с того края, откуда зовут слова совета («Наряднее…» — слева). Ход у ярлыка свой, плавный: ставим её один раз, а не каждый кадр. */
+  function leaning(w, { id, part: to, side }) {
+    const i = order.wishes.indexOf(w), d = dressed ? ctx.garment.dress : ctx.core.startDress(order), at = (q) => ctx.core.evaluate(q, order).wishes[i].at, v0 = memo.at[i] ?? (dressed ? at(d) : { lo: -1, hi: 1 }[side] ?? 0), v1 = at({ ...d, fabric: ctx.core.swap(d, order, to, id) }), put = (v) => { if (v === pinned) return; pinned = v; const all = order.wishes.map((_, j) => memo.at[j]); all[i] = v; ctx.ui.wishes(order, memo.got, all, undefined, memo.heat); }, q = pulling(() => id, w, TO[to]); let pinned = memo.at[i];
     return { ...q, id: 'mood', text: w === 'tender' ? WORDS.mood : WORDS.near, light: () => [spotOf(ctx, '.ticket .leaf0', 0, 12), ...q.light()].filter(Boolean), live(k, phase, x, y) { if (phase === 'in') { shown = true; ctx.ui.tag(w); put(v0); } q.live(k, phase, x, y); if (phase === 'move' && k > MOOD.go) put(v1); if (phase === 'stop' || phase === 'out' && k < MOOD.home) put(v0); if (phase === 'stop') put(memo.at[i]); } };
   }
   /** Рука зовёт дальше, а полка и платье светлые: передумать ещё можно, и это видно. */

@@ -4,7 +4,7 @@
 // а первый рисунок делаем сами: двойник предмета — в цель 8×8 того же формата, что у кадра. На сцену образцы не выходят и картинку не трогают.
 // Очередь одна на всех. У дела есть группа — например, шаг игры, которому оно нужно: чего ждут, то и вперёд.
 import * as THREE from 'three';
-import { log } from '../util.js';
+import { going, log } from '../util.js';
 
 const PX = 8;            // сторона цели: считаются вершины, пикселей почти нет
 const SLOW = 28;         // мс: проба ответила позже — драйвер видит программу впервые (сам ответ приходит через кадр, это около 15 мс)
@@ -17,8 +17,8 @@ const GIVE_UP = 9000;    // мс: программу, которая всё не
 const DONE = 0x91B1;     // COMPLETION_STATUS_KHR
 
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
-/** Ближайший кадр. Вкладка спрятана — кадров нет, идём по часам. */
-export const frame = () => Promise.race([new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))), nap(90)]);   // не в самом кадре, а сразу после: его рисунок уже в очереди и в счёт пробы не попадёт
+/** Ближайший кадр; игра на паузе — первый после неё. Кадров нет без паузы — идём по часам. */
+export const frame = async () => { await Promise.race([new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0))), nap(90)]); await going(); };   // не в самом кадре, а сразу после: его рисунок уже в очереди и в счёт пробы не попадёт
 
 /** safe — безопасный режим: ни теней, ни контакта, кадр восьмибитный; msaa — сэмплы кадра; depth(light, n) — завести источнику карту тени, как у ключа; foot — материал контакта с полом; room() — отражения места. */
 export function createProver({ renderer, msaa, depth, foot, room, safe = false }) {
@@ -121,7 +121,7 @@ export function createProver({ renderer, msaa, depth, foot, room, safe = false }
     const my = busy = life, alive = () => my === life && !gl.isContextLost(); let rest = 0, many = 1;
     while (groups.size && alive()) {
       const list = [...groups], asked = list.filter((g) => g.asked || g.first), pool = asked.length ? asked : list, ours = (x) => pool.includes(x.g), fast = pool.some((g) => g.hurry());
-      if (fast) await breath(); else { await frame(); if (alive() && !pool.some((g) => g.bold) && !api.calm()) continue; } if (!alive()) break;
+      if (fast) { await breath(); await going(); } else { await frame(); if (alive() && !pool.some((g) => g.bold) && !api.calm()) continue; } if (!alive()) break;
       // 1. достать дело: образцы — построить, программу — отдать драйверу
       const t0 = performance.now(); let did = false;
       do {
