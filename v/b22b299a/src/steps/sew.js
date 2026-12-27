@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { FEEL, sewNew, sewStep, sewReset, sewRip, sewKeep, sewBack, sewWorst, sewTime, pullAt, curvAt, feed, handsBot, handTrace, stray } from '../craft.js';
 import { FABRICS, THREADS, byId } from '../data.js';
 import { createTutor } from '../coach.js';
-import { ClothMesh, region, relief, chalkMaterial, inkFor, haloFor, ribbon, lum, bead, beadMaterial, beadTint, makeGlint, PIN, pinShaft, pinHead, Thread, picture, makeTape, makePaper, spot, tex, propsReady, verdict, kept, KEPT, TOUCH, FINE as GOLD, rework, pieces, cloth, whole, ahead, gauge, rehearsal } from './handkit.js';
+import { ClothMesh, region, relief, chalkMaterial, inkFor, haloFor, ribbon, lum, bead, beadMaterial, beadTint, makeGlint, PIN, pinShaft, pinHead, Thread, picture, makeTape, makePaper, spot, tex, propsReady, hasten, verdict, kept, KEPT, TOUCH, FINE as GOLD, rework, pieces, cloth, whole, ahead, gauge, rehearsal } from './handkit.js';
 import { buildMachine, createSpools, MACHINE } from './machine.js';
 import { clamp, lerp, smooth, damp, ease, log, mulberry32, TAU } from '../util.js';
 
@@ -28,6 +28,7 @@ const LOOK = {
   tape: [[.230, -.250], [.176, -.176], [.112, -.140], [.050, -.172], [-.020, -.168], [-.088, -.112], [-.150, -.050]],
   paper: [{ i: 1, k: .52, x: .092, z: .262, r: -.42 }, { i: 0, k: .46, x: -.104, z: -.246, r: .5 }], // бумажные выкройки: деталь, масштаб, место
   again: .5,               // с: палец поднят дольше — взялся заново, ткань под ним ложится ровно по мелу
+  rush: 5,                 // касание, когда рука не нужна (ткань едет, хвост дошивает машинка, распарывают), ускоряет во столько раз — до места, где рука нужна снова
   in: .62, snip: .16, out: .60, next: .30, far: .46, judge: .34, show: .128, pull: .60,  // judge — от обрезанной нитки до итога: шов успевает блеснуть; show — на сколько ткань подаётся к игроку показать строчку, м, pull — за сколько
   redo: { mend: [.85, .40], wait: .22, back: .72, hot: 1.3, sew: -.8, rise: 7, lead: .006 }, // mend — перешито хуже: через сколько (ткань уже подана к игроку) и за сколько прежние стежки возвращаются на место, с; худшее место на другом шве: через сколько этот шов возвращается и за сколько ложится, с; яркость подсветки на итоге и под иглой, 1/с; сколько ткани оставляем до начала места, м
   rip: { time: .80, pow: 1.7, every: 3, fly: .36, pts: 110, wave: .024, crimp: .0019, rise: .034 }, // распороть: время, разгон, щелчок на каждый третий стежок; нить вылетает за fly; точек, размах, извив, высота, м
@@ -96,7 +97,7 @@ export function createSew(ctx) {
   const later = (t, fn) => S.queue.push({ t: S.t + t, fn });
 
   async function enter({ dress, order, tutorial } = {}) {
-    const { stage, M, garment } = ctx; leave(true); const my = S = { t: 0, phase: 'load', set: false, k: 0, turn: 0, order: [], cur: null, old: null, st: null, seams: [], queue: [], worst: null, bot: false, warp: 1, n: 0, turns: 0, ph: .5, foot: 0, footTo: 0, idle: 0, tail: true, tutorial: !!tutorial, tools: null, held: 0, upAt: -9, steered: 0, cued: 0, care: false, drift: 0, fx: 0, cue: 0, way: 1, aimed: {}, gild: 0, fair: 0, veer: 0, miss: 0, astray: 0, lean: 1, beat: false, bend: null, lure: 0, sign: 0, finger: null, resolve: null, loop: null, load: 0, peak: 0, halt: false, deaf: false, rho: 0, sew: 0, cutAt: 9e9, rip: null, yarn: null, skip: null, keep: null, after: null, swap: false, from: 0, goal: 0, pull: 1, dress: null, pick: 0, laced: -9, spots: false, taken: false, try: -1, lit: 0, silk: null, jab: 0 };
+    const { stage, M, garment } = ctx; leave(true); const my = S = { t: 0, phase: 'load', set: false, k: 0, turn: 0, order: [], cur: null, old: null, st: null, seams: [], queue: [], worst: null, bot: false, warp: 1, fast: false, n: 0, turns: 0, ph: .5, foot: 0, footTo: 0, idle: 0, tail: true, tutorial: !!tutorial, tools: null, held: 0, upAt: -9, steered: 0, cued: 0, care: false, drift: 0, fx: 0, cue: 0, way: 1, aimed: {}, gild: 0, fair: 0, veer: 0, miss: 0, astray: 0, lean: 1, beat: false, bend: null, lure: 0, sign: 0, finger: null, resolve: null, loop: null, load: 0, peak: 0, halt: false, deaf: false, rho: 0, sew: 0, cutAt: 9e9, rip: null, yarn: null, skip: null, keep: null, after: null, swap: false, from: 0, goal: 0, pull: 1, dress: null, pick: 0, laced: -9, spots: false, taken: false, try: -1, lit: 0, silk: null, jab: 0 };
     S.tools = ctx.save && ctx.core?.tools?.(ctx.save, order) || { motif: !S.tutorial, spool: !S.tutorial }; Object.assign(D, { on: false, foot: false, a: 0, yaw: 0, ph: 0, v: 0 }); tutor.begin(); inp.hold = false; inp.steer = 0; stage.root.visible = false; await Promise.all([stage.setScene('machine', { dur: 0 }), propsReady(PROPS)]); if (S !== my) return { acc: 0 };
     build(); stage.root.visible = false; frame(0); stage.scene.add(G); addEventListener('blur', lost); pins.reset(); Object.assign(W, { a: -LOOK.far, off: 0, yaw: 0, v: 0, tw: 0, foot: 0, gather: .4, fk: 0, sew: 0 });
     S.dress = dress || null; S.pick = Math.max(0, THREADS.findIndex((o) => o.id === dress?.thread) + 1); beads.clear(); rack.hide(S.pick);
@@ -140,22 +141,24 @@ export function createSew(ctx) {
   /** Окно потеряло фокус: отпускания может и не быть. Дальше слушаем только новое касание. */
   function lost() { drop(true); if (S) S.deaf = true; }
   function pointer(type, x, y, now, gone) {
-    if (!S || S.bot) return; if (type === 'up') { const i = S.taken && !gone ? S.try : -1; gone ? lost() : drop(); if (i >= 0) choose(i); return; } if (type === 'down') S.deaf = false; else if (S.deaf) return; if (type === 'down' && !S.finger && (S.phase === 'in' || S.phase === 'sew')) S.taken = spoolAt(x, y) >= 0; if (S.taken) { const i = spoolAt(x, y); if (i !== S.try) tryOn(i); return; } S.finger = S.finger || { x, y, x0: x, x1: x }; S.finger.x = x; S.finger.y = y; if (S.phase !== 'sew' && S.phase !== 'in') return; const P = FEEL.sew.steerPx, f = S.finger;
+    if (!S || S.bot) return; if (type === 'up') { const i = S.taken && !gone ? S.try : -1; gone ? lost() : drop(); if (i >= 0) choose(i); return; } if (type === 'down') S.deaf = false; else if (S.deaf) return; if (type === 'down' && !S.finger && (S.phase === 'in' || S.phase === 'sew')) S.taken = spoolAt(x, y) >= 0; if (type === 'down' && !S.taken && (S.phase === 'in' || itself())) faster(); if (S.taken) { const i = spoolAt(x, y); if (i !== S.try) tryOn(i); return; } S.finger = S.finger || { x, y, x0: x, x1: x }; S.finger.x = x; S.finger.y = y; if (S.phase !== 'sew' && S.phase !== 'in') return; const P = FEEL.sew.steerPx, f = S.finger;
     if (!inp.hold) { if (S.t - S.upAt > LOOK.again) inp.steer = level(S.st); f.x1 = x; f.x0 = x - inp.steer * P; inp.hold = true; S.halt = false; S.footTo = 1; S.held = 0; if (S.tools.spool && rack.open && tutor.on === 'spool') tutor.done('spool'); rack.go(); ctx.haptic?.('tick'); ctx.audio?.play('sew_on'); }
     const d = x - f.x0; if (d > P) f.x0 = x - P; else if (d < -P) f.x0 = x + P; inp.steer = clamp((x - f.x0) / P, -1, 1); if (table(x, y)) { S.tx = hit.x; S.tz = hit.z; } // руль «плавает»: за упором точка отсчёта идёт следом, обратный поворот мгновенный
   }
 
+  /** Машинка занята сама: ткань едет, хвост строчки дошивается, шов распарывают. */
+  const itself = () => S.phase === 'out' || S.phase === 'rip' || S.phase === 'sew' && !!S.st?.auto, faster = () => { S.fast = true; hasten(); };
   /** Руль, при котором мел входит под иглу прямо. Пока вести вбок не научились — ноль: пусть видно, что ткань поворачивает палец. */
   const level = (st) => (ctx.learn?.need?.('steer') ? 0 : turnAt(st, st.a)), turnAt = (st, a) => { const F = st.F; return clamp(-clamp(curvAt(st, a) * F.bend, -F.bendMax, F.bendMax) / F.yaw, -1, 1); };
 
   function update(dt, now = 0) {
-    if (!S?.set) return; const t0 = performance.now(); if (S.bot && !S.paced) pace(); if (stock?.gen) { const wait = !S.cur, ms = wait ? LOOK.work.wait : (ctx.calm ? ctx.calm() : !S.finger) && !S.bot ? LOOK.work.calm : 0; do grow(stock); while (stock.gen && !(wait && S.seams[0]) && performance.now() - t0 < ms); if (wait && S.seams[0]) begin(0); } let left = Math.min(dt, .05) * S.warp; while (left > 1e-5 && S) { const h = Math.min(left, 1 / 40); left -= h; tick(h); }
+    if (!S?.set) return; const t0 = performance.now(); if (S.bot && !S.paced) pace(); if (stock?.gen) { const wait = !S.cur, ms = wait ? LOOK.work.wait : (ctx.calm ? ctx.calm() : !S.finger) && !S.bot ? LOOK.work.calm : 0; do grow(stock); while (stock.gen && !(wait && S.seams[0]) && performance.now() - t0 < ms); if (wait && S.seams[0]) begin(0); } let left = Math.min(dt, .05) * S.warp * (S.fast ? LOOK.rush : 1); while (left > 1e-5 && S) { const h = Math.min(left, 1 / 40); left -= h; tick(h); }
     if (!S) return; tutor.update(now); draw(Math.min(dt, .05)); api.perf = { шов: +(performance.now() - t0).toFixed(2), сборка: +S.load.toFixed(0), кусок: +S.peak.toFixed(1) };
   }
   function tick(h) {
     S.t += h; for (let i = 0; i < S.queue.length; i++) if (S.t >= S.queue[i].t) { const q = S.queue.splice(i--, 1)[0]; q.fn(); if (!S) return; }
     if (!S.cur) return; const st = S.st; S.foot = damp(S.foot, D.foot ? 1 : S.footTo, 26, h); let a = st.a; if (!D.on && (D.a || D.yaw || D.off)) { D.off = Math.abs(D.off) < 2e-5 ? 0 : damp(D.off, 0, 45, h); D.a = D.a < 2e-5 ? 0 : damp(D.a, 0, 45, h); D.yaw = Math.abs(D.yaw) < 1e-3 ? 0 : damp(D.yaw, 0, 45, h); }
-    if (S.phase === 'in') { const e = clamp((S.t - S.t0) / LOOK.in); a = -LOOK.far * (1 - ease.out3(e)); if (e >= 1 || (e > .8 && (inp.hold || S.bot))) { S.phase = 'sew'; S.tail = false; S.idle = S.t; if (S.bot) S.footTo = 1; } }
+    if (S.phase === 'in') { const e = clamp((S.t - S.t0) / LOOK.in); a = -LOOK.far * (1 - ease.out3(e)); if (e >= 1 || (e > .8 && (inp.hold || S.bot))) { S.phase = 'sew'; S.fast = false; S.tail = false; S.idle = S.t; if (S.bot) S.footTo = 1; } }
     if (S.phase === 'sew') {
       const src = S.bot ? handsBot('good', st, h) : inp; eff.hold = src.hold && S.foot > .7; eff.steer = src.steer; const was = st.auto; if (S.halt && !S.bot) st.v = 0; else sewStep(st, eff, h * coax(st, h)); a = st.a; if (st.v > .01) S.idle = S.t; if (st.auto && !was) drop(); if (inp.hold && st.v > .05 && (S.held += h) >= LESSON.taught && S.held - h < LESSON.taught) tutor.done('hold');
       if (st.n > S.n) { S.n = st.n; stitched(st); } if (st.lit !== S.lit) { S.lit = st.lit; if (st.lit) { if (!S.bot) ctx.haptic?.('tick'); ctx.audio?.play('pin', { gain: .85, rate: 1.65 }); } } if (st.jab !== S.jab) { S.jab = st.jab; if (st.jab) met(st); } S.ph = D.on ? D.ph : st.ph; S.turns = st.n + S.cur.ghost; if (st.done) closed();
@@ -201,7 +204,7 @@ export function createSew(ctx) {
   function span(w) { let at = 0, all = 0; S.seams.forEach((m, i) => { if (i < w.k) at += m.L; all += m.L; }); const C = FEEL.sew.stitch; return [(at + w.n0 * C) / all, (at + w.n1 * C) / all]; }
   /** Шов готов: на экране итог, под ним — худшее место, подсвеченное и поданное к игроку. Оно на другом шве — этот уезжает, тот возвращается из-под машинки. Дальше — ткань уезжает; переделать — распарываем только это место. wait — остался прежний шов: окно ждёт, пока прочтут слово об этом. */
   async function judge(wait = 0) {
-    const my = S, g = grade(), C = FEEL.sew.stitch, low = (ctx.core?.handsGrade?.('seam', g.acc)?.word ?? 2) < 2, w = S.worst = low ? sewWorst(S.seams.map((m) => m.st)) : null, m = w && S.seams[w.k], goal = w && w.n0 * C - LOOK.redo.lead; S.phase = 'verdict'; S.after = null; S.swap = false; show(S.st.a, S.st.a - LOOK.show, LOOK.pull);
+    const my = S, g = grade(), C = FEEL.sew.stitch, low = (ctx.core?.handsGrade?.('seam', g.acc)?.word ?? 2) < 2, w = S.worst = low ? sewWorst(S.seams.map((m) => m.st)) : null, m = w && S.seams[w.k], goal = w && w.n0 * C - LOOK.redo.lead; S.phase = 'verdict'; S.fast = false; S.after = null; S.swap = false; show(S.st.a, S.st.a - LOOK.show, LOOK.pull);
     if (w) { m.spot(w.n0, w.n1); if (m === S.cur) show(S.st.a, Math.min(S.st.a - LOOK.show, goal), LOOK.pull * lerp(1, 1.4, clamp((S.st.a - goal - LOOK.show) / .15))); else { S.swap = true; depart(S.cur, null, true); later(LOOK.redo.wait, () => { take(w.k); show(m.st.L + LOOK.far, goal, LOOK.redo.back); S.swap = false; S.after?.(); }); } }
     if (wait) await new Promise((r) => { my.skip = r; later(wait, r); }); const a = S !== my || S.bot ? 'next' : await verdict(ctx, 'seam', { ...g, skip: (f) => { my.skip = f; }, fabric: (m || S.cur).fabric, old: (m || S.cur).old, thread: ink(), worst: w && span(w), kept: wait > 0 }); if (S !== my) return; S.skip = null; const act = () => { if (a === 'redo' && w) rip(); else { S.cur.spot(); depart(S.cur, finish); } }; if (S.swap) S.after = act; else act();
   }
@@ -218,7 +221,7 @@ export function createSew(ctx) {
   function unpick(st, h) {
     const R = LOOK.rip, Q = S.rip, C = FEEL.sew.stitch, u = clamp((S.t - S.t0) / Q.time), a = lerp(Q.a, Q.b, u ** R.pow), i = Math.max(st.from, Math.min(st.to, Math.floor(a / C + .001))), to = back(st, a - Q.show * (1 - ease.inOut3(u)), h, 30); st.a = a; st.n = i; S.turns = a / C; S.ph = damp(S.ph, .5, 12, h);
     if (Q.k - i >= R.every) { Q.k = i; ctx.audio?.play('stitch', { gain: .36, rate: lerp(1.15, 1.95, u) }); if (Q.c++ % 3 === 0) ctx.haptic?.('tick'); }
-    if (u >= 1) { S.yarn.off = S.t; S.cur.fresh(st.from, st.to); S.n = S.turns = st.n; S.phase = 'sew'; S.tail = false; S.idle = S.t; inp.steer = 0; if (S.bot) S.footTo = 1; spools(); ctx.audio?.play('whoosh', { gain: .6, rate: 1.35 }); ctx.audio?.play('pop', { gain: .8, rate: 1.1 }); ctx.haptic?.('pop'); ctx.stage.rig.nudge(.15); if (S.finger) pointer('down', S.finger.x, S.finger.y); return st.a; } return to;
+    if (u >= 1) { S.yarn.off = S.t; S.cur.fresh(st.from, st.to); S.n = S.turns = st.n; S.phase = 'sew'; S.fast = false; S.tail = false; S.idle = S.t; inp.steer = 0; if (S.bot) S.footTo = 1; spools(); ctx.audio?.play('whoosh', { gain: .6, rate: 1.35 }); ctx.audio?.play('pop', { gain: .8, rate: 1.1 }); ctx.haptic?.('pop'); ctx.stage.rig.nudge(.15); if (S.finger) pointer('down', S.finger.x, S.finger.y); return st.a; } return to;
   }
 
   const tmp = { x: 0, y: 0, z: 0 }; function surfaceAt(m, p, q, lat, s, out = tmp) { return m.point(p, q, lat, s, out); }
@@ -293,7 +296,7 @@ export function createSew(ctx) {
     if (S.tools.spool && rack.open && !st.n && ctx.learn?.need?.('spool')) { S.lure ||= lure(); return S.spots && S.t - S.t0 > 1 ? threading : undefined; }
     return !aim() ? holding : ctx.learn?.need?.('hold') || !ctx.learn?.need?.('steer') ? leading : steering;
   });
-  const api = { enter, pointer, update, auto, leave, spoolAt, perf: {}, state: () => (S ? { phase: S.phase, seam: S.k, s: S.st && +S.st.s.toFixed(3), acc: S.st && +S.st.acc.toFixed(3), off: S.st && +(S.st.off * 1000).toFixed(2), v: S.st && +S.st.v.toFixed(2), ph: +S.ph.toFixed(2), n: S.n, streak: S.st?.streak, hold: inp.hold, steer: +inp.steer.toFixed(2), auto: S.st?.auto, px: S.px, trial: swatch?.color || null } : null), get _S() { return S; }, W };
+  const api = { enter, pointer, update, auto, leave, spoolAt, perf: {}, /** Идёт само: в углу ▸▸. */ get scene() { return !!S?.cur && !S.bot && (S.phase === 'out' || S.phase === 'rip'); }, /** Торопили, пока машинка ещё закрыта. */ hasten() { if (S && !S.bot && (!S.cur || S.phase === 'in')) faster(); }, state: () => (S ? { phase: S.phase, seam: S.k, s: S.st && +S.st.s.toFixed(3), acc: S.st && +S.st.acc.toFixed(3), off: S.st && +(S.st.off * 1000).toFixed(2), v: S.st && +S.st.v.toFixed(2), ph: +S.ph.toFixed(2), n: S.n, streak: S.st?.streak, hold: inp.hold, steer: +inp.steer.toFixed(2), auto: S.st?.auto, px: S.px, trial: swatch?.color || null } : null), get _S() { return S; }, W };
   return api;
 }
 

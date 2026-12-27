@@ -1,5 +1,6 @@
 // steps/cut.js — раскрой: палец ведёт ножницы по меловой линии, разрез раскрывается, обрезок закручивается и соскальзывает, деталь улетает в стопку.
 // Правила (куда едут лезвия, точность) — craft.js. Здесь стол, ткань с настоящим краем, мел, ножницы и порядок событий.
+// Куда вести, видно на столе: впереди лезвий вдоль мела лежит светлая дорожка шириной ровно в допуск (FEEL.grip.lane), по ней бегут стрелки, под пальцем — кружок. Палец на дорожке — край ровный; вышел — эта сторона дорожки и кружок краснеют. Где рука не нужна, касание ускоряет (hurried).
 // Оценка видна по ходу: за ровным ходом мел становится золотом, где промахнулись — тут же краснеет, а край идёт зубцами и лохматится. Выкройки следующих деталей с первого кадра ждут на краю стола. Детали готовы — итог (ui.verdict), на столе худшая из них, кривые места подсвечены;
 // просят переделать — смахиваем и кроим заново только её. Вышло хуже — новую смахиваем, прежняя возвращается на стол.
 // Переделка: режем только то, что заменили, — одну деталь руками, её пару и остальные клинья монтажом; в стопке с самого начала лежит сложенное бабушкино платье. Ничего не заменили — подрезаем полотнище бабушкиной юбки.
@@ -10,13 +11,14 @@ import { FEEL, contour, cutNew, cutStep, cutWorst, gripDown, gripMove, gripUp, h
 import { FAMILIES, FABRICS, byId } from '../data.js';
 import { createOffcut, offcutSample, reach, border, bolt } from './offcut.js';
 import { createTutor } from '../coach.js';
-import { ClothMesh, region, inPoly, relief, makeScissors, SCISSORS, chalkMaterial, inkFor, haloFor, lum, ribbon, tex, spot, plate, tapeParts, roundRect, propsReady, makeChalk, makePincushion, makeSpool, makePattern, makePaper, makeMirror, bead, beadMaterial, beadTint, makeGlint, pinShaft, pinHead, verdict, kept, KEPT, TOUCH, rework, pieces, cloth, whole, ahead, gauge, rehearsal, glassSample } from './handkit.js';
+import { ClothMesh, region, inPoly, relief, makeScissors, SCISSORS, chalkMaterial, inkFor, haloFor, lum, ribbon, tex, spot, plate, tapeParts, roundRect, propsReady, makeChalk, makePincushion, makeSpool, makePattern, makePaper, makeMirror, bead, beadMaterial, beadTint, makeGlint, pinShaft, pinHead, laneMaterial, LANE_WIDE, hasten, verdict, kept, KEPT, TOUCH, rework, pieces, cloth, whole, ahead, gauge, rehearsal, glassSample } from './handkit.js';
 import { clamp, lerp, smooth, damp, ease, log, mulberry32, TAU } from '../util.js';
 
 /** Числа вида. Метры, секунды, радианы; px — экранные. */
 const LOOK = {
   hand: 2, old: 3,         // деталей режем руками, остальные — монтаж; у переделки в стопке уже лежит бабушкино платье, во столько сложений
-  lift: 56, lost: 130, reach: 44, // px: светлый круг ниже лезвий: за это место удобно взяться, палец их не закрывает; дальше lost от него палец потерялся; ближе reach — палец, что лежит с прошлой детали, взялся за новую
+  lift: 56, reach: 44,     // px: у бумаги светлый круг — ниже лезвий, палец их не закрывает; ближе reach к ножницам или кружку — палец, что лежит с прошлой детали, взялся за новую
+  lane: { far: .33, up: .0011, lead: 54, ring: 80, arrows: [.046, .040], red: 7, rush: 5 }, // дорожка: сколько её видно впереди и насколько она над тканью, м; кружок-приглашение — на столько px впереди лезвий, кружок под пальцем — такого размера, px; стрелки — от стольких м до лезвий, а если палец впереди, то от стольких за ним; на сколько px за край — и всё красное; касание ускоряет во столько раз
   view: { w: .60, h: 1.28, tilt: .16, fov: 30 }, // видимая ширина и высота стола, наклон камеры от отвеса
   lay: { w: .43, h: .60, max: 1.1, cy: .085 },   // куда ложится деталь: предел ширины и высоты, предел увеличения, центр
   sheet: { x: .277, top: .78, bottom: .175 },    // полотно: полуширина, верх, запас ниже детали
@@ -30,7 +32,7 @@ const LOOK = {
   pop: .058,               // м: готовая деталь приподнимается, обрезок уходит под ней
   intro: .55, slide: .70, fly: .56, gap: .20,    // край полотна, волна и его уход — EDGE в offcut.js
   nest: { max: 9, scale: .52, h: .90, cy: .10, step: .034, time: 1.5, in: .30, cut: [.24, .80], go: .84, fly: .32, off: .92 }, // монтаж: остальные детали одним листом
-  fine: { grow: .085, drop: .010, chime: 5 },    // ровный край золотится: за сколько м ровного хода полностью и за сколько гаснет на кривом; нота и искра — на каждом пятом ровном щелчке
+  fine: { grow: .030, drop: .010, chime: 5 },    // ровный край золотится: за сколько м ровного хода полностью и за сколько гаснет на кривом; нота и искра — на каждом пятом ровном щелчке
   fray: { max: 150, step: .0052, from: .30, len: [.0055, .0135], r: .050 }, // нитки на кривом крае: сколько, через сколько м, с какой кривизны, длина, толщина в долях длины
   stud: { r: .0088, out: .0088, size: [.045, .105], halo: [.020, .080], pop: .42, hop: .030, fly: .13 }, // крупная пайетка у линии (пайеточная ткань): радиус, насколько сбоку от линии, м; блик и ореол — размер от и до, м; прошли: за сколько улетает, с, насколько подпрыгнула, если мягко, и отскочила, если с ходу, м
   judge: .50, sweep: .40, fresh: .14, swap: .12, home: .44, // с: от последнего щелчка до итога; прежняя деталь съезжает; новый отрез — следом; худшая деталь поднимается из стопки навстречу последней; прежняя деталь возвращается
@@ -52,8 +54,8 @@ const PRINT = {
   ring: .9,                                        // кружок у ножниц: через сколько секунд покоя
   bot: [.40, .85],                                 // бот: повёл бумагу, взял ножницы
 };
-/** Уроки: рука ведёт по мелу на долю line контура; застывшему — на долю more, от ножниц, а в самом первом заказе — уже через quick секунд; четверть линии — выучено. Радиус светлого, px на экране шириной 390. */
-const LESSON = { line: .40, more: .62, learnt: .25, r: 42, heart: 50, time: { trace: 1.15, more: 1.2 }, say: { trace: { ru: 'Режь по мелу', en: 'Cut along the chalk' }, motif: { ru: 'Поймай цветок', en: 'Catch a bloom' } } };
+/** Уроки: рука ведёт по дорожке на долю line контура; застывшему — на долю more, от ножниц, а в самом первом заказе — уже через quick секунд; четверть линии — выучено. Радиус светлого, px на экране шириной 390. */
+const LESSON = { line: .40, more: .62, learnt: .25, r: 42, heart: 50, time: { trace: 1.15, more: 1.2 }, say: { trace: { ru: 'Веди по дорожке', en: 'Follow the path' }, motif: { ru: 'Поймай цветок', en: 'Catch a bloom' } } };
 const fabOf = (id) => byId(FABRICS, id) || FABRICS[0];
 export function createCut(ctx) {
   const G = new THREE.Group(); G.name = 'cut'; const own = makeActors(ctx.M), inp = { down: false }, hit = new THREE.Vector3(), v = new THREE.Vector3(), scr = { x: 0, y: 0 };
@@ -80,14 +82,14 @@ export function createCut(ctx) {
   const rush = (j) => { while (j?.gen) turn(j); }, hurry = (j) => { const i = j ? S.jobs.indexOf(j) : -1; if (i < 0) return; S.jobs.splice(i, 1); j.rank = 0; S.jobs.unshift(j); }, quit = (j) => { if (!j?.gen) return; j.gen.return(); j.gen = null; const i = S.jobs.indexOf(j); if (i >= 0) S.jobs.splice(i, 1); };
   function work(ms) { const t = performance.now(); do { if (!S?.jobs.length) return; turn(S.jobs[0]); } while (performance.now() - t < ms); }
   /** Лист i-й ручной детали: у каждой попытки n свой. L — где на нём лежит бумага. */
-  const sheet = (i, n = S.tries, L = S.lay) => { const h = S.hand[i]; return sheetOf(h.p, h.id, i + 1 + n * 10, L && { x: L.x, y: L.y, motif: L.motif, w: PRINT.w, cy: PRINT.cy }, h.old); };
+  const sheet = (i, n = S.tries, L = S.lay) => { const h = S.hand[i]; return withLane(sheetOf(h.p, h.id, i + 1 + n * 10, L && { x: L.x, y: L.y, motif: L.motif, w: PRINT.w, cy: PRINT.cy }, h.old)); }, withLane = (B) => { B.lane = FEEL.grip.lane / S.px; return B; }; // дорожка — ровно в допуск, на любом экране
   function* bed(i, n, L, B) { if (!B) { B = sheet(i, n, L); yield; } own.fold(B.k); yield; const P = yield* layPanel(B, ctx.M, own.under); P.group.visible = false; return P; }
   /** Отрез для переделки: его раскладывают, пока читают итог. */
   function spare(w) { rush(S.brew); const P = S.spare || whole(bed(w)); S.spare = S.brew = null; return P; }
-  function place(P, k) { ctx.ui?.part?.(S.turn, S.order.length); S.k = k; S.P = P; S.st = P.st; S.snips = S.run = S.bump = 0; S.lit = null; S.sour = false; own.ringInk(P.ink); G.add(P.group); P.group.visible = true; }
+  function place(P, k) { ctx.ui?.part?.(S.turn, S.order.length); S.k = k; S.P = P; S.st = P.st; S.snips = S.run = S.rung = S.bump = 0; S.lit = null; S.sour = false; own.ringInk(P.ink); G.add(P.group); P.group.visible = true; }
 
   async function enter({ dress, order, tutorial } = {}) {
-    const { stage, garment } = ctx; leave(true); const my = S = { t: 0, phase: 'load', setup: null, k: 0, P: null, old: null, st: null, nest: null, rest: null, queue: [], jobs: [], panels: [], bare: null, set: false, bot: false, warp: 1, tutorial: !!tutorial, tools: null, trail: null, resolve: null, snips: 0, idle: 0, finger: null, deaf: false, halt: false, pile: 0, heat: 0, load: 0, peak: 0, loop: null, hand: [], order: [], turn: 0, worst: 0, spare: null, brew: null, nestJob: null, past: null, swap: false, after: null, run: 0, tries: 0, skip: null, kept: null, tc: 0, silk: null, sl: { x: 0, y: 0, vx: 0, vy: 0 }, lay: null, slips: [], sour: false, dress: dress || garment.dress };
+    const { stage, garment } = ctx; leave(true); const my = S = { t: 0, phase: 'load', setup: null, k: 0, P: null, old: null, st: null, nest: null, rest: null, queue: [], jobs: [], panels: [], bare: null, set: false, bot: false, warp: 1, fast: false, astray: false, tutorial: !!tutorial, tools: null, trail: null, resolve: null, snips: 0, rung: 0, idle: 0, finger: null, deaf: false, halt: false, pile: 0, heat: 0, load: 0, peak: 0, loop: null, hand: [], order: [], turn: 0, worst: 0, spare: null, brew: null, nestJob: null, past: null, swap: false, after: null, run: 0, tries: 0, skip: null, kept: null, tc: 0, silk: null, sl: { x: 0, y: 0, vx: 0, vy: 0 }, lay: null, slips: [], sour: false, dress: dress || garment.dress };
     tutor.begin(); inp.down = false; stage.root.visible = false; await Promise.all([stage.setScene('table', { dur: 0 }), propsReady(PROPS)]); if (S !== my) return { acc: 0 };
     stage.root.visible = false; frame(0); stage.scene.add(G); G.add(own.group); own.reset(); addEventListener('blur', lost); S.setup = layTable({ dress, order }); S.set = true; return new Promise((r) => { S.resolve = r; });
   }
@@ -115,15 +117,19 @@ export function createCut(ctx) {
   /** Окно потеряло фокус: отпускания может и не быть. Дальше слушаем только новое касание. */
   function lost() { drop(true); if (S) S.deaf = true; }
   function pointer(type, x, y, now, gone) {
-    if (!S || S.bot) return; if (type === 'up') { gone ? lost() : drop(); return; } if (type === 'down') S.deaf = false; else if (S.deaf) return; S.finger = S.finger || { x, y }; S.finger.x = x; S.finger.y = y;
+    if (!S || S.bot) return; if (type === 'up') { gone ? lost() : drop(); return; } if (type === 'down') { S.deaf = false; if (S.phase === 'in' || itself()) faster(); } else if (S.deaf) return; S.finger = S.finger || { x, y }; S.finger.x = x; S.finger.y = y;
     if (S.stale) { if (type !== 'down') { if (S.phase !== 'cut' || !byBlades(x, y)) return; type = 'down'; } S.stale = false; }      // палец лежит с прошлой детали: эту он не режет, пока его не поднимут — или пока сам не придёт к кружку
     // взяться можно где угодно: за ножницы, за кружок, за линию впереди — что имел в виду палец, решает gripMove
     const q = scr; if (S.phase === 'in' && type === 'down') start(); if (S.phase === 'lay') { if (S.lay.go || !table(x, y, q)) return; if (!S.lay.held) type = 'down'; /* палец лежал на экране ещё до бумаги — берём её по первому движению */ if (type !== 'down' || !atBlades(q.x, q.y)) { slide(type, q); return; } commit(); } if (S.phase !== 'cut' || !table(x, y, q)) return;
     const st = S.st; if (inp.down) { gripMove(st, q.x, q.y); return; } ctx.haptic?.('tick'); S.heat = 1; S.halt = false; gripDown(st, q.x, q.y, 1 / S.px); inp.down = true;
   }
-  /** Палец у мелового кружка под ножницами. */
-  const byBlades = (x, y) => { ctx.stage.project(v.set(S.st.x, LOOK.cloth.y, -S.st.y), scr); return Math.hypot(x - scr.x, y - scr.y - LOOK.lift) < LOOK.reach; };
-  function start() { S.phase = 'cut'; S.P.draw = 1; S.idle = S.t; }
+  /** Палец у ножниц или у кружка на дорожке перед ними. */
+  const byBlades = (x, y) => { const st = S.st, near = (a, b) => { ctx.stage.project(v.set(a, LOOK.cloth.y, -b), scr); return Math.hypot(x - scr.x, y - scr.y) < LOOK.reach; }; return near(st.x, st.y) || near(...ahead2(st)); };
+  /** Точка дорожки перед лезвиями: сюда зовёт кружок. */
+  const ahead2 = (st) => { const C = st.C, a = Math.min(C.L, st.a + LOOK.lane.lead / S.px), i = segAt(C, a), t = clamp((a - C.a[i]) / Math.max(1e-9, C.a[i + 1] - C.a[i])); return [lerp(C.x[i], C.x[i + 1], t), lerp(C.y[i], C.y[i + 1], t)]; };
+  function start() { S.phase = 'cut'; S.P.draw = 1; S.idle = S.t; S.fast = false; }
+  /** Стол занят сам: деталь летит, полотно меняется, идёт монтаж. Рука не нужна — касание ускоряет до места, где она снова нужна. */
+  const itself = () => S.phase === 'out' || S.phase === 'swap' || S.phase === 'nest', faster = () => { S.fast = true; hasten(); };
 
   // ── рисунок под выкройкой: пока ножницы не тронули, бумага лифа лежит на отрезе ──
   /** Ткань лифа с рисунком → состояние бумаги; гладкая → null. x, y — где бумага (м стола от начала), tx, ty — где она встаёт на мотив; платье помнит прежнее место — начинаем с него. */
@@ -153,7 +159,7 @@ export function createCut(ctx) {
   function hang() { const L = S.lay; if (S.phase !== 'lay' || L.go || !L.glass) return; G.add(L.glass.group); L.glass.land(S.t); L.shot = S.now; L.due = false; }
   /** Бумага ложится на отрез, у нижнего угла — ножницы, следом въезжает зеркальце. На новом отрезе (переделка) бумага и зеркальце уже есть. */
   function spread() {
-    const L = S.lay, P = S.P; S.phase = 'lay'; S.t0 = L.idle = S.t; L.go = L.held = false; own.reset(); if (P) { P.draw = 0; P.group.visible = false; unroll(); G.add((S.bare = whole(plain(P.base, ctx.M))).group); L.beds = [{ x: L.x, y: L.y, P, job: null }]; } L.bed = L.beds[0]; if (!L.caught) { near(L, L.x, L.y); add(L.x - L.u, L.y - L.v, [0, 0]); }
+    const L = S.lay, P = S.P; S.phase = 'lay'; S.fast = false; S.t0 = L.idle = S.t; L.go = L.held = false; own.reset(); if (P) { P.draw = 0; P.group.visible = false; unroll(); G.add((S.bare = whole(plain(P.base, ctx.M))).group); L.beds = [{ x: L.x, y: L.y, P, job: null }]; } L.bed = L.beds[0]; if (!L.caught) { near(L, L.x, L.y); add(L.x - L.u, L.y - L.v, [0, 0]); }
     G.add(L.paper.group); L.paper.lit(L.caught); L.paper.land(S.t); hang(); L.px = 9; motif(L.motif, L.motif); ctx.audio?.play('fold', { gain: .8 }); if (S.finger && !S.stale) pointer('down', S.finger.x, S.finger.y);
   }
   /** Отрез с контуром в этом месте: готовый, в работе или новый. Держим не больше трёх. */
@@ -201,7 +207,7 @@ export function createCut(ctx) {
   const at = (x, y, dy) => { ctx.stage.project(v.set(x, LOOK.cloth.y, -y), scr); return [scr.x, scr.y + dy]; };
 
   function update(dt, now = 0) {
-    if (!S?.set) return; const t0 = performance.now(); S.now = now; if (S.setup) { if (S.setup.next().done) S.setup = null; const d = performance.now() - t0; S.load += d; S.peak = Math.max(S.peak, d); return; } if (S.bot && !S.paced) pace(); let left = Math.min(dt, .05) * S.warp; while (left > 1e-5 && S) { const h = Math.min(left, 1 / 40); left -= h; tick(h); }
+    if (!S?.set) return; const t0 = performance.now(); S.now = now; if (S.setup) { if (S.setup.next().done) S.setup = null; const d = performance.now() - t0; S.load += d; S.peak = Math.max(S.peak, d); return; } if (S.bot && !S.paced) pace(); let left = Math.min(dt, .05) * S.warp * (S.fast ? LOOK.lane.rush : 1); while (left > 1e-5 && S) { const h = Math.min(left, 1 / 40); left -= h; tick(h); }
     if (!S) return; if (!(S.lay && alive(S.lay, now)) && S.jobs.length) work(S.phase === 'load' || S.lay?.go ? LOOK.work.wait : (ctx.calm ? ctx.calm() : !S.finger) && !S.bot ? LOOK.work.calm : 0); if (!S) return; tutor.update(now); S.P?.sync(); S.old?.sync(); api.perf = { рез: +(performance.now() - t0).toFixed(2), сборка: +S.load.toFixed(0), кусок: +S.peak.toFixed(1) };
   }
   function tick(h) {
@@ -215,7 +221,8 @@ export function createCut(ctx) {
     } else if (S.phase !== 'in' && S.phase !== 'lay') own.away(h);
     glide(P, st, h);
     P?.update(h, st, S.t, heat); S.old?.update(h, S.old.st, S.t, 0); for (const q of S.slips) q.step(S.t); if (S.phase === 'nest') S.nest.update(S.t - S.tn, h, nestOn); own.step(h, S.t); if (!S) return;
-    if (S.phase === 'cut' || S.phase === 'in') finger(); else if (S.phase !== 'lay') own.ring(0, 0, 0, 0); const live = S.phase === 'cut', q = st ? st.v / FEEL.cut.vmax : 0, tc = P?.touch; S.loop?.set?.({ gain: live ? .5 * heat * clamp(q * 1.6) * (st.F.bite ? .5 + 1.1 * grip(st.ph) : 1) * tc.gain : 0, rate: (.85 + .4 * q) * (live ? tc.rate : 1) }); if (S.phase !== 'lay') S.silk?.set?.({ gain: live && tc.silk ? tc.silk * clamp(q * .5 + Math.abs(st.own) * 110 + st.amp * .3) * heat : 0, rate: .9 + .35 * q });
+    if (S.phase === 'cut' || S.phase === 'in') finger(h); else { P?.path(h, S.t, 0); if (S.phase !== 'lay') own.ring(0, 0, 0, 0); } const live = S.phase === 'cut', q = st ? st.v / FEEL.cut.vmax : 0, tc = P?.touch; S.loop?.set?.({ gain: live ? .5 * heat * (clamp(q * 1.6) + .8 * st.go) * (st.F.bite ? .5 + 1.1 * grip(st.ph) : 1) * tc.gain : 0, rate: (.85 + .4 * q) * (live ? tc.rate : 1) }); // на прямой — длинный звук скользящих лезвий
+    if (S.phase !== 'lay') S.silk?.set?.({ gain: live && tc.silk ? tc.silk * clamp(q * .5 + Math.abs(st.own) * 110 + st.amp * .3) * heat : 0, rate: .9 + .35 * q });
     if (S.phase === 'cut' && st.done) closed();
   }
   /** Полотно едет по столу: атлас проскальзывает за лезвиями и качается, бархат тянется к убежавшему пальцу. Только вид: линия, палец и точность остаются в координатах ткани. */
@@ -225,14 +232,21 @@ export function createCut(ctx) {
     else if (on && u) { if (inp.down || S.bot) { const i = segAt(st.C, st.aim), dx = st.C.x[i] - st.x, dy = st.C.y[i] - st.y, l = Math.hypot(dx, dy) || 1, m = Math.min(u.max, l * u.k) / l; tx = dx * m; ty = dy * m; } k = u.s; c = u.c; }
     o.vx += ((tx - o.x) * k - o.vx * c) * h; o.vy += ((ty - o.y) * k - o.vy * c) * h; o.x += o.vx * h; o.y += o.vy * h; own.float(o.x, o.y); P?.shift(o.x, o.y);
   }
-  /** Меловой кружок там, где ждём палец: дышит, пока не коснулись. Палец на столе, но далеко, а ножницы стоят — кружок показывает, куда его поставить. */
-  function finger() { const { st } = S; ctx.stage.project(v.set(st.x, LOOK.cloth.y, -st.y), scr); const x = scr.x, y = scr.y + LOOK.lift, far = inp.down && S.finger && Math.hypot(S.finger.x - x, S.finger.y - y) > LOOK.lost; if (table(x, y, ringAt)) own.ring(ringAt.x, ringAt.y, S.t, S.phase === 'cut' && (!inp.down || far) && !S.bot && st.v < .02 && !ctx.coach?.on ? smooth(.0, .35, S.t - S.idle - (far ? .3 : 0)) : 0); }
+  /** Дорожка и кружок. Пальца нет — кружок дышит на дорожке перед лезвиями: сюда поставь и веди. Палец на столе — кружок под ним: золотой, пока рез ровный, красный — вышел за край; краснеет и та сторона дорожки, куда вышел. */
+  function finger(h) {
+    const { st, P } = S, N = LOOK.lane, u = 1 / S.px, live = S.phase === 'cut', held = live && inp.down && S.finger, g = st.hand, bad = held ? clamp(st.over / N.red) : 0;
+    if (held && table(S.finger.x, S.finger.y, ringAt)) own.ring(ringAt.x, ringAt.y, S.t, 1, N.ring * u, bad);
+    else { const [x, y] = ahead2(st); own.ring(x, y, S.t, live && !S.bot && st.v < .02 && !ctx.coach?.on ? smooth(.0, .35, S.t - S.idle) : 0, N.ring * u); }
+    P.path(h, S.t, S.bot ? .5 : live ? 1 : smooth(.45, 1, P.draw), g ? Math.max(st.a, g.at) : st.a, bad * st.side, held && g.on && !g.tight ? Math.max(N.arrows[0], g.at - st.a + N.arrows[1]) : N.arrows[0]);
+    if (!!bad !== S.astray) { S.astray = !!bad; if (bad) { ctx.haptic?.('tick'); ctx.audio?.play('tap', { gain: .5, rate: .72 }); } } // сошёл с дорожки — тихий стук ещё до того, как уйдут лезвия
+  }
   /** Одно смыкание лезвий: щелчок, вибрация, крошечный толчок, ниточки. Ровная серия звенит и искрит, кривой щелчок глуше и сыплет пухом. */
   function snip(st, met) { // met — на этом щелчке пайетка: звук за ней, иначе защита от повторов проглотит хруст
+    if (st.go > .55 && !met && S.snips % 3) { S.P.kick(st, S.t); if (S.run) S.run++; if (!S.bot && S.snips % 3 === 1) ctx.haptic?.('tick'); return; } // скользят по прямой: щелчок — на каждом третьем смыкании, остальное договаривает длинный звук
     const T = S.P.touch, q = st.v / FEEL.cut.vmax, bad = smooth(0, 1, stray(FEEL.cut, st.off)), N = LOOK.fine.chime; if (!(met && st.bump > 0)) ctx.audio?.play('snip', { gain: lerp(.55, 1, q) * (1 - .15 * bad) * T.gain, rate: lerp(.92, 1.08, q) * (S.snips & 1 ? 1.03 : .97) * (1 - .15 * bad) * T.rate }); if (!S.bot) ctx.haptic?.(T.buzz); ctx.stage.rig.nudge(T.crack ? .22 : .10); S.P.kick(st, S.t); own.lint(st, S.P.color, rnd, T.dust ? T.dust + (bad > .3 ? 3 : 0) : 0);
     if (T.crack) ctx.audio?.play('pop', { gain: .5, rate: .62 }); if (T.spray) { own.spray(st, S.P.fab, rnd, Math.round(T.spray * lerp(.5, 1.2, q))); if (!S.bot) ctx.stage.fx?.sparkle?.(v.set(st.x, LOOK.cloth.y + .012, -st.y), { n: 2, color: '#fff6df', size: .6, spread: .030, speed: .45, life: .30 }); }
     if (bad > .40 && !S.sour) { S.sour = true; ctx.audio?.play('pop', { gain: .62, rate: .52 }); if (!S.bot) ctx.haptic?.('pop'); } else if (bad < .10) S.sour = false; // сошли с мела — глухой удар, один на промах
-    S.run = bad < .06 ? S.run + 1 : 0; if (S.run && S.run % N === 0) { ctx.audio?.play('perfect', { n: S.run / N - 1, gain: .40 }); if (!S.bot) ctx.stage.fx?.sparkle?.(v.set(st.x, LOOK.cloth.y + .008, -st.y), { n: 6, color: '#ffc85a', size: .75, spread: .030, speed: .26, life: .6 }); }
+    if (bad >= .06) S.rung = 0; S.run = bad < .06 ? S.run + 1 : 0; if (S.run && S.run - S.rung >= N) { S.rung = S.run; ctx.audio?.play('perfect', { n: Math.floor(S.run / N) - 1, gain: .40 }); if (!S.bot) ctx.stage.fx?.sparkle?.(v.set(st.x, LOOK.cloth.y + .008, -st.y), { n: 6, color: '#ffc85a', size: .75, spread: .030, speed: .26, life: .6 }); }
   }
   /** Лезвия дошли до крупной пайетки. О ней предупредили бликом и звоном: притормозил — прошли мягко, влетел — хруст, и ножницы отбросило. */
   function struck(st) {
@@ -262,7 +276,7 @@ export function createCut(ctx) {
   const span = (w) => { let at = 0, all = 0; S.panels.forEach((P, i) => { if (i < w) at += P.st.L; all += P.st.L; }); return [at / all, (at + S.panels[w].st.L) / all]; };
   /** Итог: на столе лежит худшая деталь, её кривые места подсвечены; под ней — слово и след. Она уже в стопке — поднимается обратно, последняя занимает её место. Пока итог читают, раскладываем запасной отрез: переделка начнётся без задержки. wait — осталась прежняя деталь: окно ждёт, пока прочтут слово об этом. */
   async function judge(wait = 0) {
-    const my = S, g = grade(S), P = S.P, low = (ctx.core?.handsGrade?.('cut', g.acc)?.word ?? 2) < 2, w = S.worst = low ? cutWorst(S.panels.map((q) => q.st)) : S.k; S.phase = 'verdict'; S.after = null; S.swap = false;
+    const my = S, g = grade(S), P = S.P, low = (ctx.core?.handsGrade?.('cut', g.acc)?.word ?? 2) < 2, w = S.worst = low ? cutWorst(S.panels.map((q) => q.st)) : S.k; S.phase = 'verdict'; S.fast = false; S.after = null; S.swap = false;
     if (low) { later(.95, () => { S.brew = ask(bed(w, S.tries + 1), (Q) => { S.spare = Q; }, 3); }); if (w === S.k) P.hot(); else { S.swap = true; const Q = S.panels[w]; own.lift(Q.layer); S.pile--; stow(P); S.old = P; later(LOOK.swap, () => { S.k = w; S.P = Q; S.st = Q.st; Q.back(S.t); Q.hot(); ctx.audio?.play('whoosh', { gain: .5, rate: 1.15 }); }); later(LOOK.swap + LOOK.fly + .02, () => { S.swap = false; S.after?.(); }); } }
     if (wait) await new Promise((r) => { my.skip = r; later(wait, r); }); const a = S !== my || S.bot ? 'next' : await verdict(ctx, 'cut', { ...g, skip: (f) => { my.skip = f; }, fabric: S.panels[w].fabric, old: S.panels[w].old, worst: low ? span(w) : null, kept: wait > 0 }); if (S !== my) return; S.skip = null; const act = () => { if (a === 'redo') again(); else { S.P.cool(); pack(); } }; if (S.swap) S.after = act; else act();
   }
@@ -315,7 +329,7 @@ export function createCut(ctx) {
     if (S.phase === 'lay') { if (L.held || L.go || L.home && Math.abs(L.ex) + Math.abs(L.ey) > .002 || own.busy || S.t - S.t0 < .6) return undefined; return !L.caught ? catching(L) : L.bed.P ? tracing(true) : undefined; }
     if (S.phase !== 'cut' || inp.down || st.v > .01) return undefined; return tracing(false);
   });
-  const api = { enter, pointer, update, auto, leave, perf: {}, state: () => (S ? { phase: S.phase, piece: S.k, s: S.st && +S.st.s.toFixed(3), acc: S.st && +S.st.acc.toFixed(3), off: S.st && +(S.st.off * 1000).toFixed(1), v: S.st && +S.st.v.toFixed(3), snips: S.snips, down: inp.down, px: S.px, ...(S.lay ? { motif: S.lay.motif, caught: S.lay.caught } : {}) } : null), get _S() { return S; } };
+  const api = { enter, pointer, update, auto, leave, perf: {}, /** Идёт само: в углу ▸▸. */ get scene() { return !!S && !S.bot && itself(); }, /** Торопили, пока стол ещё закрыт. */ hasten() { if (S && !S.bot && (S.phase === 'load' || S.phase === 'in')) faster(); }, state: () => (S ? { phase: S.phase, piece: S.k, s: S.st && +S.st.s.toFixed(3), acc: S.st && +S.st.acc.toFixed(3), off: S.st && +(S.st.off * 1000).toFixed(1), v: S.st && +S.st.v.toFixed(3), snips: S.snips, down: inp.down, px: S.px, ...(S.lay ? { motif: S.lay.motif, caught: S.lay.caught } : {}) } : null), get _S() { return S; } };
   return api;
 }
 
@@ -336,9 +350,11 @@ function fromCorner(pts) {
 
 /** Масштаб и середина детали на столе: { k, mx, my, w, h } — ширина и высота в метрах ткани. */
 function fit(p, w, h) { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const [x, y] of p.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return { k: Math.min(w / (x1 - x0), h / (y1 - y0), LOOK.lay.max), mx: (x0 + x1) / 2, my: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 }; }
+/** Где на столе деталь и её контур — та линия, которую режут. at — рисунок под выкройкой, см. sheetOf. */
+export function layout(p, at = null) { const L = LOOK, { k, mx, my, w: pw, h: ph } = fit(p, at?.w || L.lay.w, L.lay.h), cy = at?.cy ?? L.lay.cy, ox = at?.x || 0, oy = cy + (at?.y || 0), map = ([x, y]) => [(x - mx) * k + ox, (y - my) * k + oy]; return { k, pw, ph, cy, ox, oy, map, C: contour(fromCorner(p.pts.map(map)), { step: .0032 }) }; }
 /** Лист на столе: где на нём деталь, какой у него край, волна и развёртка. Одни и те же у целого полотна и у отреза с прорезью, который его сменяет. at — рисунок под выкройкой: { x, y } — куда сдвинута бумага, м; motif — [см, см] от мотива до метки; w, cy — своя раскладка. old — ткань бабушкина. Полотно, волна и рисунок при любом сдвиге одни и те же. */
 function sheetOf(p, id, seed, at = null, old = false) {
-  const L = LOOK, fab = fabOf(id), { k, mx, my, w: pw, h: ph } = fit(p, at?.w || L.lay.w, L.lay.h), cy = at?.cy ?? L.lay.cy, ox = at?.x || 0, oy = cy + (at?.y || 0), map = ([x, y]) => [(x - mx) * k + ox, (y - my) * k + oy], heart = at ? map(p.mark || [0, 0]) : [0, 0], C = contour(fromCorner(p.pts.map(map)), { step: .0032 });
+  const L = LOOK, fab = fabOf(id), { k, pw, ph, cy, ox, oy, map, C } = layout(p, at), heart = at ? map(p.mark || [0, 0]) : [0, 0];
   const X = L.sheet.x, yb = cy - ph * k / 2 - L.sheet.bottom, gown = old ? gownOf(C, ox, yb) : null, yt = gown ? gown.yt : L.sheet.top, wave = relief(seed * 3 + fab.id.length, L.cloth.wave * lerp(1.15, .7, FAMILIES[fab.family].bend));
   // волна: под выкройкой ткань разгладили рукой, к краям полотна она живее
   const h0 = (x, y) => wave(x, y) * lerp(L.cloth.calm, 1, smooth(.45, 1.25, Math.hypot(x / (L.lay.w * .62), (y - cy) / (L.lay.h * .66))));
@@ -390,6 +406,8 @@ function* panel(B0, mat, un) {
   function comb() { // поставить все нитки по текущей кромке
     const P = piece.P.array; for (let q = 0; q < hairs.length; q++) { const o = hairs[q], b = bv(o.i, 1) * 3, nx = C.nx[o.i], ny = C.ny[o.i], ca = Math.cos(o.a), sa = Math.sin(o.a); hy.set(nx * ca - ny * sa, -o.d, -(ny * ca + nx * sa)).normalize(); hx.set(-hy.z, 0, hy.x).normalize().multiplyScalar(o.s); hz.crossVectors(hx, hy); h4.makeBasis(hx.multiplyScalar(o.l), hy.multiplyScalar(o.l), hz.multiplyScalar(o.l)); h4.setPosition(P[b] - nx * .0008, P[b + 1] - .0004, P[b + 2] + ny * .0008); hm.setMatrixAt(q, h4); } hm.count = hairs.length; hm.visible = hairs.length > 0; hm.instanceMatrix.needsUpdate = true;
   }
+  // ── дорожка под палец: неподвижная сетка по обе стороны мела, шириной ровно в допуск; шейдер показывает кусок впереди лезвий и поднимает его вместе с тканью
+  yield; const LW = B0.lane || FEEL.grip.lane / 650, R1 = yield* reach(C, 1, LW * LANE_WIDE, 9), R0 = yield* reach(C, -1, LW * LANE_WIDE, 9), LC = 11, lane = ribbon(n, LC, C.a, laneMaterial(ink, LW, RG)), LU = lane.material.uniforms; let shown = 0, stray2 = 0; lane.renderOrder = 2; lane.visible = false; LU.uFar.value = L.lane.far; { const A = lane.geometry.attributes; for (let i = 0; i < n; i++) { if (i % 60 === 59) yield; for (let j = 0; j < LC; j++) { const f = (j * 2) / (LC - 1) - 1, w = f * (f > 0 ? R1[i] : R0[i]), x = C.x[i] + C.nx[i] * w, y = C.y[i] + C.ny[i] * w; A.position.setXYZ(i * LC + j, x, L.cloth.y + h0(x, y) + L.lane.up, -y); A.aV.setX(i * LC + j, w); } } } group.add(lane);
   const marks = markMesh((p.marks || []).map((l) => l.map(map)), (x, y) => L.cloth.y + h0(x, y) + .0006, chalkIn.material); if (marks) piece.mesh.add(marks);
   // ── крупные пайетки у линии: лежат с той стороны, откуда толкнут. Ближайшая вспыхивает заранее; прошли мягко — подпрыгнула золотой, влетели — отскочила
   const SD = L.stud, ns = st.studs.length, gems = ns ? new THREE.InstancedMesh(bead(SD.r), beadMaterial(), ns) : null, glint = ns ? makeGlint(SD) : null, sp = new Float32Array(ns * 3), gq = new THREE.Quaternion(), ge = new THREE.Euler(), gc = new THREE.Color(); let shine = 0, last = 0;
@@ -441,6 +459,11 @@ function* panel(B0, mat, un) {
     hot() { spots(st, true); glow = L.hot.show; }, cool() { glow = 0; }, remind(old) { spots(old); glow = L.hot.cut; },
     /** Рука-подсказка ведёт по линии: мел золотится до места to (null — где был), сила k. */
     lead(to, k) { if (to != null) CU.uLead.value.x = to; lead = k; },
+    /** Дорожка: k — видимость; at — где палец (путь, м); out — насколько он за краем, со знаком стороны (+ наружу); from — откуда бегут стрелки, м от лезвий. */
+    path(h, t, k, at = 0, out = 0, from = L.lane.arrows[0]) {
+      shown = damp(shown, k, k > shown ? 10 : 18, h); lane.visible = shown > .01; if (!lane.visible) return; const o = Math.abs(out); if (o) LU.uOut.value.x = Math.sign(out); stray2 = damp(stray2, o, o > stray2 ? 34 : 14, h); LU.uOut.value.y = stray2; LU.uAt.value = damp(LU.uAt.value, at, 30, h); LU.uFrom.value = damp(LU.uFrom.value, from, 12, h); LU.uShow.value = shown; LU.uTime.value = t; LU.uHead.value = st.a;
+      LU.uBlade.value.set(un.ax, un.ay, un.bx, un.by); LU.uRidge.value.x = un.k * touch.ridge * RG.h0; LU.uRidge.value.y = un.k * touch.ridge * RG.h1; if (FW) lane.position.y = fw.h * .9; const i0 = segAt(C, Math.max(0, st.a - .036)), i1 = Math.min(n - 1, segAt(C, Math.min(C.L, st.a + L.lane.far)) + 1), q = (LC - 1) * 6; lane.geometry.setDrawRange(i0 * q, Math.max(0, i1 - i0) * q);
+    },
     /** Обратно из стопки на стол — тем же путём. */
     back(t) { self.flyT = t; mode = 'back'; group.visible = piece.mesh.visible = true; if (marks) marks.visible = true; },
     /** Не вышло: деталь смахивают со стола — вправо или (−1) влево. home — вернулась туда же, откуда смахнули. */
@@ -453,7 +476,7 @@ function* panel(B0, mat, un) {
     fly(t, slot) { under.visible = false; self.flyT = t; self.slot = slot; self.snap = piece.P.array.slice(); if (marks) marks.visible = false; mode = 'fly'; },
     /** Отправить изменённые вершины на видеокарту — один раз за кадр. */
     sync() { if (!dirty) return; dirty = false; waste.touch(); piece.touch(); if (FW) waste.A.needsUpdate = piece.A.needsUpdate = true; for (const r of [chalkIn, chalkOut]) { r.geometry.attributes.position.needsUpdate = true; r.geometry.attributes.aV.needsUpdate = true; } },
-    dispose() { if (dead) return; dead = true; group.removeFromParent(); off.dispose(); piece.dispose(); unmake(mat); for (const r of [chalkIn, chalkOut, rim, hm]) { r.geometry.dispose(); r.material.dispose(); } hm.dispose(); if (ns) { gems.geometry.dispose(); gems.material.dispose(); gems.dispose(); glint.dispose(); } marks?.geometry.dispose(); under.geometry.dispose(); under.material.dispose(); },
+    dispose() { if (dead) return; dead = true; group.removeFromParent(); off.dispose(); piece.dispose(); unmake(mat); for (const r of [chalkIn, chalkOut, lane, rim, hm]) { r.geometry.dispose(); r.material.dispose(); } hm.dispose(); if (ns) { gems.geometry.dispose(); gems.material.dispose(); gems.dispose(); glint.dispose(); } marks?.geometry.dispose(); under.geometry.dispose(); under.material.dispose(); },
   };
   /** Точку i разрезали: bad — насколько мимо. Ровный ход копит золото, кривой гасит его, оставляет мел ярким и треплет край. */
   function mark(i, bad) {
@@ -488,7 +511,7 @@ const rimMaterial = () => new THREE.ShaderMaterial({ transparent: true, depthWri
   vertexShader: 'attribute float aS, aV; varying vec2 vQ; void main() { vQ = vec2( aS, aV ); gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1. ); }',
   fragmentShader: 'uniform float uT, uK, uLen; uniform vec3 uCol; varying vec2 vQ; void main() { float s = vQ.x / uLen, h = uT * 1.5 - s, tail = smoothstep( 0., .02, h ) * exp( - max( h, 0. ) * 5. ), all = exp( - pow( ( uT - .12 ) * 6., 2. ) ) * .8; float w = exp( - pow( ( vQ.y - .24 ) * 6.5, 2. ) ) + .28 * exp( - pow( ( vQ.y - .35 ) * 2.6, 2. ) ); gl_FragColor = vec4( uCol * ( tail + all ) * w * uK, 1. ); }' });
 /** Мел и свет по кромке — образцы для прогрева. */
-function chalkSample() { const a = Float32Array.from([0, .1, .2]), g = new THREE.Group(), line = ribbon(3, 2, a, chalkMaterial('#ffffff', LOOK.chalk.w)); for (const k of ['aK', 'aH']) line.geometry.setAttribute(k, new THREE.BufferAttribute(new Float32Array(6), 1)); return g.add(line, ribbon(3, 2, a, chalkMaterial('#ffffff', LOOK.chalk.w)), ribbon(3, 2, a, rimMaterial())); }
+function chalkSample() { const a = Float32Array.from([0, .1, .2]), g = new THREE.Group(), line = ribbon(3, 2, a, chalkMaterial('#ffffff', LOOK.chalk.w)); for (const k of ['aK', 'aH']) line.geometry.setAttribute(k, new THREE.BufferAttribute(new Float32Array(6), 1)); return g.add(line, ribbon(3, 2, a, chalkMaterial('#ffffff', LOOK.chalk.w)), ribbon(3, 3, a, laneMaterial('#ffffff', .037, LOOK.ridge)), ribbon(3, 2, a, rimMaterial())); }
 /** Мягкая тень вокруг полотна: ткань лежит на столе, а не нарисована на нём. */
 function softFrame(x0, y0, x1, y1, r = .022, dx = .004, dy = -.005) {
   const P = [], V = [], I = [], X = [x0 - r + dx, x0, x1, x1 + r + dx], Y = [y0 - r + dy, y0, y1, y1 + r + dy]; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { P.push(X[i], .0006, -Y[j]); V.push(i % 3 ? 0 : 1, j % 3 ? 0 : 1); } for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) { if (i === 1 && j === 1) continue; const q = j * 4 + i; I.push(q, q + 1, q + 4, q + 1, q + 5, q + 4); }
@@ -563,7 +586,7 @@ const PROPS = ['scissor_half', 'pincushion', 'spool'];   // модели «Ар�
 
 function makeActors(M) {
   const group = new THREE.Group(), drift = new THREE.Group(), S = SCISSORS, K = LOOK.blade, lintN = 48, layers = [], mats = new Map(), folds = new Map(), under = { ax: 9, ay: 9, bx: 9, by: 9.1, l2: .01, k: 0 }; let sc = null, bale = null, mode = 'hide', shut = 0, px = 0, py = 0, ang = Math.PI / 2, out = 0, li = 0, sway = 0, cur = 0, jx = 0, jy = 0; const lie = { x: 0, y: 0, fx: 0, fy: 0, gx: 0, gy: 0, u: 1 };
-  const ring = spot(tex.ring, { color: '#fff7ea', opacity: 0, size: [.1, .1] }); ring.renderOrder = 5; ring.material.depthTest = false; const rig = new THREE.Group(); rig.rotation.order = 'YXZ'; drift.add(rig); group.add(drift, ring);
+  const idleInk = new THREE.Color('#fff7ea'), okInk = new THREE.Color('#ffd873'), badInk = new THREE.Color('#ff4b3e'), ring = spot(tex.ring, { color: '#fff7ea', opacity: 0, size: [.1, .1] }); ring.renderOrder = 5; ring.material.depthTest = false; const rig = new THREE.Group(); rig.rotation.order = 'YXZ'; drift.add(rig); group.add(drift, ring);
   const flakeN = 72, flake = new THREE.InstancedMesh(new THREE.CircleGeometry(.0056, 14), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), flakeN), Fp = Array.from({ length: flakeN }, () => ({ c: new THREE.Color(), t: 9, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: 0, w: 0 })); let fi = 0; flake.frustumCulled = false; flake.castShadow = true; flake.visible = false;
   const lint = new THREE.InstancedMesh(new THREE.CapsuleGeometry(.00045, .0062, 2, 5), new THREE.MeshStandardMaterial({ roughness: .9 }), lintN), Lp = Array.from({ length: lintN }, () => ({ t: 9, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: 0, w: 0 })), m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), e3 = new THREE.Euler(), p3 = new THREE.Vector3(), s3 = new THREE.Vector3(), col = new THREE.Color(); lint.frustumCulled = false; group.add(lint, flake);
   const hideLint = () => { m4.makeScale(0, 0, 0); for (let i = 0; i < lintN; i++) { lint.setMatrixAt(i, m4); Lp[i].t = 9; } lint.instanceMatrix.needsUpdate = true; for (const p of Fp) p.t = 9; flake.visible = false; }; hideLint(); for (let i = 0; i < lintN; i++) lint.setColorAt(i, col.set('#fff'));
@@ -577,7 +600,7 @@ function makeActors(M) {
   return {
     /** Ножницы и мелочь у края стола — по куску за вызов. → всё ли готово */
     build: () => !!work.next().done,
-    group, under, pose, ringInk(ink) { ring.material.color.set(ink); },
+    group, under, pose, ringInk(ink) { idleInk.set(ink); const dark = lum(ink) > .35; okInk.set(dark ? '#ffd873' : '#e08a00'); badInk.set(dark ? '#ff4b3e' : '#e0203c'); ring.material.color.copy(idleInk); },
     /** Ножницы едут вместе с полотном. */
     float(x, y) { drift.position.set(x, 0, -y); },
     reset() { mode = 'in'; rig.visible = false; under.k = 0; under.ax = under.bx = 9; },
@@ -586,10 +609,11 @@ function makeActors(M) {
     /** Ведём лезвия по линии. Пайетка толкнула — вздрогнули; парчу жмут с дрожью. */
     follow(st, h, t, down) {
       if (mode !== 'cut') { mode = 'cut'; jx = rig.visible ? px - st.x : 0; jy = rig.visible ? py - st.y : 0; cur = ang; shut = 1; } const f = st.ph, q = clamp(st.v / FEEL.cut.vmax), open = smooth(0, .36, f) * (1 - smooth(.40, .985, f)), idle = K.idle / K.max + .08 * Math.sin(t * 2.1), j = Math.exp(-14 * h);
-      shut = damp(shut, st.a < .001 && !down ? 1 : 0, 10, h); const a = st.a < .02 ? turn(Math.PI / 2, st.ang, smooth(0, .02, st.a)) : st.ang; sway = damp(sway, down ? clamp(-st.lat * 5, -.16, .16) : 0, 9, h); cur = turn(cur, a + sway - st.jolt * 9 + (st.F.bite ? grip(f) * q * .022 * Math.sin(t * 95) : 0), 1 - Math.exp(-26 * h)); jx *= j; jy *= j; under.k = damp(under.k, 1, 14, h); pose(st.x + jx, st.y + jy, cur, lerp(open, idle, shut), 0, K.hop * (1 - .45 * q));
+      shut = damp(shut, st.a < .001 && !down ? 1 : 0, 10, h); const a = st.a < .02 ? turn(Math.PI / 2, st.ang, smooth(0, .02, st.a)) : st.ang; sway = damp(sway, down && st.over ? -st.side * clamp(st.over * .008, 0, .16) : 0, 9, h); // палец за краем — ножницы клонятся за ним
+      cur = turn(cur, a + sway - st.jolt * 9 + (st.F.bite ? grip(f) * q * .022 * Math.sin(t * 95) : 0), 1 - Math.exp(-26 * h)); jx *= j; jy *= j; under.k = damp(under.k, 1, 14, h); pose(st.x + jx, st.y + jy, cur, lerp(lerp(open, idle, shut), .46, .85 * (st.go || 0)), 0, K.hop * (1 - .45 * q));
     },
-    /** Кружок для пальца. k — видимость 0..1. */
-    ring(x, y, t, k) { ring.visible = k > .01; if (!ring.visible) return; const p = .5 + .5 * Math.sin(t * 3.4); ring.position.set(x, .014, -y); ring.scale.set(.112 + .016 * p, 1, .112 + .016 * p); ring.material.opacity = k * (.70 + .3 * p); },
+    /** Кружок для пальца. k — видимость 0..1, d — размер, м; bad 0..1 — палец на столе: от золотого до красного; без bad — приглашение, дышит. */
+    ring(x, y, t, k, d = .112, bad = -1) { ring.visible = k > .01; if (!ring.visible) return; const p = .5 + .5 * Math.sin(t * 3.4), q = bad < 0 ? d * (1 + .14 * p) : d * (1 + .12 * bad); ring.position.set(x, .014, -y); ring.scale.set(q, 1, q); ring.material.opacity = bad < 0 ? k * (.70 + .3 * p) : .95; if (bad < 0) ring.material.color.copy(idleInk); else ring.material.color.lerpColors(okInk, badInk, bad); },
     /** Ножницы ждут у угла бумаги, поверх ткани. Бумагу передвинули — перебегают сами, пощёлкивая. e — въезд снизу 0..1. */
     lie(x, y, h, t, e) { if (mode !== 'lie') { mode = 'lie'; lie.x = lie.fx = lie.gx = x; lie.y = lie.fy = lie.gy = y; lie.u = 1; } if (Math.abs(x - lie.gx) + Math.abs(y - lie.gy) > 1e-5) { lie.fx = lie.x; lie.fy = lie.y; lie.gx = x; lie.gy = y; lie.u = 0; } lie.u = Math.min(1, lie.u + h / .34); const s = ease.inOut3(lie.u), run = Math.sin(Math.PI * lie.u), k = 1 - ease.out3(e); lie.x = lerp(lie.fx, lie.gx, s); lie.y = lerp(lie.fy, lie.gy, s); under.k = 0; pose(lie.x, lie.y - .36 * k, Math.PI / 2 - clamp((lie.gx - lie.fx) * 3, -.25, .25) * run, K.idle / K.max + .07 * Math.sin(t * 2.1) + .42 * run * Math.sin(lie.u * 19) ** 2 + .30 * k * Math.sin(e * 19), .0075 + .010 * run + .014 * k, 0); },
     get busy() { return mode === 'lie' && lie.u < 1; },

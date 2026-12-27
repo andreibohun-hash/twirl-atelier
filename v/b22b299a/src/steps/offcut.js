@@ -31,10 +31,10 @@ const shadeMaterial = () => new THREE.ShaderMaterial({ transparent: true, forceS
 /** Образцы для прогрева программ: наборы вершинных данных — как у настоящих, от них зависит и программа. */
 export function offcutSample() { const o = new THREE.Group(), cloth = new ClothMesh(3, [0, 1, 2], skinMaterial('#ffffff', .5)), g = new THREE.BufferGeometry(), put = (to, k, s) => to.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * s), s)); put(cloth.geo, 'aS', 1); cloth.mesh.castShadow = false; put(g, 'position', 3); put(g, 'aQ', 4); g.setIndex([0, 1, 2]); return o.add(cloth.mesh, new THREE.Mesh(g, shadeMaterial())); }
 
-/** Сколько можно отойти от контура по нормали, не встретив другую его часть (вписанная окружность). side: 1 — наружу, −1 — внутрь. По кускам. */
-export function* reach(C, side, max) {
+/** Сколько можно отойти от контура по нормали, не встретив другую его часть (вписанная окружность). side: 1 — наружу, −1 — внутрь; slope — насколько круто запас может меняться вдоль линии. По кускам. */
+export function* reach(C, side, max, slope = .7) {
   const r = new Float32Array(C.n), n = C.n - 1, one = (i) => { let q = max; const X = C.x, Y = C.y, x = X[i], y = Y[i], nx = C.nx[i] * side, ny = C.ny[i] * side; for (let j = 0; j < n; j += 2) { const dx = X[j] - x, dy = Y[j] - y, d = dx * nx + dy * ny; if (d > 1e-7) { const v = (dx * dx + dy * dy) / (2 * d); if (v < q) q = v; } } return q; }; for (let i = 0; i <= n; i++) { r[i] = one(i); if (i % 240 === 239) yield; }
-  for (let k = 0; k < 2; k++) { for (let i = 1; i <= n; i++) r[i] = Math.min(r[i], r[i - 1] + (C.a[i] - C.a[i - 1]) * .7); r[0] = Math.min(r[0], r[n]); for (let i = n; i > 0; i--) r[i - 1] = Math.min(r[i - 1], r[i] + (C.a[i] - C.a[i - 1]) * .7); r[n] = Math.min(r[0], r[n]); } return r;
+  for (let k = 0; k < 2; k++) { for (let i = 1; i <= n; i++) r[i] = Math.min(r[i], r[i - 1] + (C.a[i] - C.a[i - 1]) * slope); r[0] = Math.min(r[0], r[n]); for (let i = n; i > 0; i--) r[i - 1] = Math.min(r[i - 1], r[i] + (C.a[i] - C.a[i - 1]) * slope); r[n] = Math.min(r[0], r[n]); } return r;
 }
 
 /** Край полотна на столе — ещё до того, как на нём что-нибудь разрезали. Точки идут по кругу от прорези sx: низ влево, левый бок, верх, правый бок, низ до прорези. Отрез — прямоугольник, у которого низ и бока чуть живые;

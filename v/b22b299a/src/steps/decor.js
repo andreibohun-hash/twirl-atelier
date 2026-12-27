@@ -490,16 +490,21 @@ export function createDecor(ctx) {
     if (plan) return plan.id === 'pin' && !begged && still < TUTOR.still ? null : plan; return need('next') && still < NEXT_WAIT ? null : onSeal(ctx);
   }
   const tutor = createTutor(ctx, lesson);
+  /** Бот перед показом: две вещи из совета — кант на свободный край и украшение к поясу. */
+  function outfit() {
+    const d = g().dress, near = ctx.core.advice(d, order, order.wishes[0], 'decor', open()).now, trim = near.find(isTrim), pin = near.find((id) => !isTrim(id)), path = ['hem', 'waist', 'neck'].find((p) => edges.get(p) && !d.trims.some((q) => q.path === p));
+    return { trims: trim && path ? [{ kind: trim, path }] : [], decor: pin ? [{ kind: pin, part: 'bodice', u: .09, v: .8 }] : [] };
+  }
   return {
-    edges, points, get laying() { return !!lay; },
+    edges, points, get laying() { return !!lay; }, /** Идёт вступление: касание его пропускает. */ get scene() { return show && !bot; },
     enter(p) {
       const r = ++run; order = p.order; undo = []; pops = []; lay = ride = hold = press = pulled = last = waking = null; mode = null; asked = null; aim = bot = false; guard.reset(); pan = panGoal = 0; t0 = -1; acted = busyArms = ready = begged = waived = false; plan = ghost = null; stamp = ''; tools = ctx.core.tools?.(ctx.save, order) || { chips: true }; lookTill = 0; glances++; peeked = glancing = false; surveyed = 0; timers.clear(); tutor.begin(); turn.reset(); counsel.begin(p); lease.begin(p.fix ? null : order); joy.begin(order); talk.begin(order);
       // Сшито: сперва вся она в новом платье и реплика, камера тем временем подъезжает к лифу. Работать можно с первого кадра.
-      const { stage: st, heroine: h } = ctx, word = ctx.core.handsGrade?.('seam', p.dress.craft?.seam ?? 0)?.word ?? 1, old = !!g().dress.old && !p.fix; st.setScene('atelier', { dur: 0 }); top = topView(ctx); st.rig.shot('full', { dur: 0 }); h.play(p.fix ? 'idle' : 'look', { fade: p.fix ? .3 : 0 }); h.face(!p.fix && word === 2 ? 'joy' : 'smile', 0); h.look(null); show = !p.fix && (old || !talk.said('sewn'));
+      const { stage: st, heroine: h } = ctx, word = ctx.core.handsGrade?.('seam', p.dress.craft?.seam ?? 0)?.word ?? 1, old = !!g().dress.old && !p.fix; st.setScene('atelier', { dur: 0 }); top = topView(ctx); if (!order.show) st.rig.shot('full', { dur: 0 }); h.play(p.fix ? 'idle' : 'look', { fade: p.fix ? .3 : 0 }); h.face(!p.fix && word === 2 ? 'joy' : 'smile', 0); h.look(null); show = !p.fix && (old || !talk.said('sewn'));
       if (old) wake(() => seam(WAKE.lead, word)); else if (show) seam(0, word); else toWork(LAY.come);
       edges.refresh(); edges.sample(0); (st.air || st.scene).add(edges.mesh); points.show(); lens.show(); counsel.mark();
       if (p.fix) { const { trims, decor } = g().dress; for (const q of trims) keep(q.kind, () => g().removeTrim(q.id)); for (const q of decor) keep(q.kind, () => g().removeDecor(q.id)); }      // поправить — это и снять лишнее: «назад» снимает и то, что легло в прошлый раз
-      ctx.ui.coins(ctx.save.coins); pick(p.fix && ctx.core.advice(g().dress, order, p.fix, 'decor', open()).now[0] || first()); ctx.ui.next({ enabled: true, icon: 'check', onTap: () => { settle(); tutor.done('next'); if (p.fix || !guard.stop(order)) finish({}); } });
+      ctx.ui.coins(order.show ? null : ctx.save.coins); pick(p.fix && ctx.core.advice(g().dress, order, p.fix, 'decor', open()).now[0] || first()); ctx.ui.next({ enabled: true, icon: order.show && !p.last ? 'next' : 'check', onTap: () => { settle(); tutor.done('next'); if (p.fix || !guard.stop(order)) finish({}); } });
       return new Promise((q) => { done = q; });
     },
     pointer, update,
@@ -509,7 +514,7 @@ export function createDecor(ctx) {
     wish(id) { asked = id && order ? id : null; if (asked) endShow(); if (!lay && !hold) glow(); else if (!asked) aim = false; },
     /** Бот: отделка и декор образца, каждый край обегается сам; камера идёт к тому, что кладёт. */
     async auto() {
-      tutor.stop(true); const r = run, ok = () => r === run, want = ctx.core.sampleDress(order), lead = show ? 1.6 : .3, end = .7; bot = true; pace = Math.min(1, (LAY.bot - lead - end) / Math.max(.1, want.trims.length * (LAY.quick + .1) + want.decor.length * .3)); await timers.wait(lead); if (!ok()) return; endShow();
+      tutor.stop(true); const r = run, ok = () => r === run, want = order.show ? outfit() : ctx.core.sampleDress(order), lead = show ? 1.6 : .3, end = .7; bot = true; pace = Math.min(1, (LAY.bot - lead - end) / Math.max(.1, want.trims.length * (LAY.quick + .1) + want.decor.length * .3)); await timers.wait(lead); if (!ok()) return; endShow();
       for (const t of want.trims) { const e = edges.get(t.path); if (!ok()) return; if (!e) continue; choose(t.kind); if (t.color) { color = t.color; picked = true; } panGoal = /^(hem|over|tier)/.test(t.path) ? 1 : 0; begin(e, 0, 0, 0); release(); await timers.wait((LAY.quick + .1) * pace); }
       for (const d of want.decor) { if (!ok()) return; choose(d.kind); if (d.color) { color = d.color; picked = true; } panGoal = 0; g().at('waist', 0, S3); place({ part: d.part, u: d.u, v: d.v, pos: S3.pos }); await timers.wait(.3 * pace); }
       await timers.wait(end); if (ok()) finish({});

@@ -1,5 +1,5 @@
 // craft.js — руки портнихи: чистая логика реза и шва. Без DOM и three: один и тот же код играет палец, бот auto() и sim.mjs.
-// Рез: палец ведёт лезвия вдоль меловой линии. Линия притягивает, рука свободна, скорость лезвий ограничена. Держать можно где угодно — на ножницах или на линии (gripDown, gripMove).
+// Рез: вдоль мела лежит дорожка. Палец на ней — лезвия идут ровно по мелу, с любой скоростью и на любой ткани. За краем — сперва притормаживают, потом уходят вбок, соразмерно тому, насколько палец за краем; вернулся — снова ровно. Держать можно на дорожке впереди лезвий или за сами ножницы (gripDown, gripMove).
 // Шов: удержание — ход машинки, палец влево-вправо поворачивает ткань вокруг иглы. Всё движется от одной фазы иглы.
 // Координаты реза — метры стола: x вправо, y вверх по экрану (в мире это −Z). Контур — против часовой, снаружи — обрезок.
 import { clamp, lerp, smooth, damp, mulberry32 } from './util.js';
@@ -10,40 +10,44 @@ export const FEEL = {
   dtMax: 1 / 15,           // с — больше за вызов не проходит: свёрнутая вкладка не прыгает
   cut: {
     vmax: 0.46,            // м/с — предел скорости лезвий (палец может убежать, ножницы догонят)
-    lead: 16,              // 1/с — цепкость: какую долю отставания съедаем за секунду
+    lead: 7.5,             // 1/с — палец на дорожке впереди: лезвия тянутся к нему, и чем он дальше, тем быстрее; на ходу между ними 30–40 px, палец их не закрывает
+    grab: 16,              // 1/с — палец держит сами ножницы: идут за ним как привязанные
     accel: 5.0,            // м/с² — разгон: ножницы тяжёлые, но не вязкие
     brake: 11,             // м/с² — торможение, когда палец отпущен или встал
     turn: 9,               // рад/с — быстрее ножницы не поворачиваются, поэтому на углах сами притормаживают
+    glide: 0.50,           // на прямой лезвия не щёлкают, а скользят — во столько раз быстрее предела (0,5 — в полтора)
+    glideK: [2.6, 6.5],    // 1/м — до этой кривизны впереди скользят в полную силу, с этой — обычный ход
+    glideL: 0.055,         // м — столько прямой впереди нужно, чтобы скользить
+    rise: 2.4, fall: 7,    // 1/с — как быстро входит в скольжение и выходит из него
     round: 0.0052,         // м — сглаживание углов контура (радиус угла ~8 мм): лезвия не рвутся
-    back: 0.05,            // м — окно поиска пальца назад по контуру
-    ahead: 0.13,           // м — и вперёд
-    pullNear: 0.14,        // доля увода, которая доходит до лезвий при мелкой дрожи пальца (магнит сильный)
-    pullFar: 0.62,         // и при настоящем уводе (магнит отпускает)
-    near: 0.005, far: 0.021, // м — где кончается дрожь и начинается увод
     offMax: 0.010,         // м — дальше от линии лезвия не уходят
-    settle: 0.012,         // м пути — за сколько лезвия смещаются вбок (стоя вбок не ездят)
+    settle: 0.009,         // м пути — за сколько лезвия уходят вбок (стоя вбок не ездят)
+    home: 0.0035,          // м пути — за сколько возвращаются на мел: палец снова на дорожке — и сразу ровно
+    pull: 1,               // во сколько раз круче растёт увод у этой ткани
     good: 0.0012,          // м — до этого отклонения рез идеален
-    bad: 0.0078,           // м — от этого отклонения рез плохой
+    bad: 0.0062,           // м — от этого отклонения рез плохой
     floor: 0.22,           // оценка самого кривого участка: провалить нельзя
     snip: 0.050,           // м пути на одно смыкание лезвий: обычный ход — 4–6 щелчков в секунду, на пределе 9
     finish: 0.036,         // м — последний кусочек лезвия дорезают сами: палец бросил у самого угла — контур замкнётся
   },
-  /** Палец на ножницах. Всё в CSS px: палец одинаков на любом экране. */
+  /** Палец и дорожка. Всё в CSS px: палец одинаков на любом экране. */
   grip: {
-    lag: 56,               // на столько лезвия отстают от пальца, который едет по линии впереди: палец их не закрывает
-    rest: 46, slack: 0.12, // коснулись прямо над лезвиями — по ходу они отстают на rest: на каждый пиксель пальца — на долю slack
-    pad: 30,               // подушечка: палец в этих пределах от линии — на линии
-    on: 16,                // ведём за собой, но палец вернулся на линию — ближе этого
-    doubt: 8, mind: 36,    // на столько px пути один способ должен объяснить движение хуже другого, чтобы ему перестали верить; память — на mind px пути
-    push: 18,              // и на столько — если палец позади лезвий: проскочить угол там легко, и это ещё не повод вести самим
-    trace: 14, exact: 9,   // столько px палец проехал точно по мелу (не дальше exact от него), а «за собой» увело бы лезвия в сторону, — он ведёт по линии: кромка наискось, коснулся кружка и поехал по черте
-    turn: 18,              // едет поперёк линии — будто дальше от неё на столько
-    leash: 18,             // точка, которую ведём за собой, дальше этого от линии не уходит: вернулся палец — лезвия ответили сразу
-    reach: 170,            // так далеко впереди и позади ищем палец в первую очередь; дальше — по всей линии
-    home: 80,              // подъезжая к концу контура, палец отдаёт лезвиям запас: дорезают вместе с ним
+    lane: 24,              // полуширина дорожки: палец внутри — увода нет вовсе
+    soft: 4,               // столько за краем лезвия только притормаживают
+    full: 8,               // и ещё на столько увод растёт от нуля до полного
+    slow: 0.60,            // доля хода у того, кто за краем
+    lost: [34, 64],        // дальше за краем — встают: палец потерялся, рвать ткань незачем
+    ahead: 8,              // коснулся впереди лезвий хотя бы на столько — ведёт по дорожке; сбоку и позади — взялся за сами ножницы
+    near: 16, back: 90,    // столько дорожки позади лезвий: на near палец ещё у самых лезвий, до back — держит кольца ножниц, на готовом разрезе; ведёт он лезвия, только когда впереди них
+    reach: 170,            // так далеко впереди ищем палец в первую очередь; коснулся дальше — по всей линии
+    turn: 18,              // едет поперёк линии — будто дальше от неё на столько: у угла это сразу выбирает нужную сторону
+    centre: 240,           // за столько px пути постоянный сдвиг руки, что держит ножницы, перестаёт быть сдвигом
     step: 6,               // быстрый палец разбираем по таким шагам
-    still: 0.12, near: 12, far: 34, beyond: 90, // палец срезал угол и замер на still с: место за углом, если оно дальше не больше чем на near и само ближе far, выигрывает — ножницы заходят за угол сами; ищем на beyond px вперёд
-    wait: 0.26, wide: 42,  // замер на wait с, а перед этим уже свернул: за углом годится любое место ближе wide — рука ждёт там, ножницы идут к ней
+    unit: 1 / 650,         // м в одном px, когда экрана нет: боты и симулятор
+    last: 20,              // палец у самого конца контура, ближе стольких px, — остаток лезвия дорезают сами
+    wait: 0.26,            // с — ножницы доехали и стоят, палец ждёт: разбираем, не за углом ли его место
+    rest: 1.0,             // с — палец замер за краем: значит, держит ножницы сбоку, и дальше ведёт их отсюда
+    over: 12, beyond: 90,  // за углом ищем на beyond px вперёд; место там годится, если оно дальше ближнего не больше чем на over
   },
   sew: {
     rate: 5.6,             // стежков в секунду на изгибе
@@ -78,18 +82,18 @@ export const FEEL = {
     redo: 0.36, seek: 4,   // распарываем столько шва — самое кривое место; концы сдвигаем до стольких стежков, чтобы новая строчка сошлась со старой
   },
   /** Повадки тканей — поправки к cut и sew: у каждого семейства одна под ножницами и одна под иглой. hard 0..1 — насколько ткань труднее хлопка.
-   *  Рез: pull — множитель магнита (меньше — линия держит крепче); slip, from — быстрее from·vmax лезвия сносит наружу, м; drag — отставшие лезвия тянет к пальцу напрямик, через изгиб;
-   *  sway, hz, grab — полотно ходит под лезвиями: размах, м, раз в секунду, насколько лезвия идут за ним сами; bite — какую долю хода съедает смыкание; studs — у самой линии лежат крупные пайетки: одна на столько щелчков, от и до; за warn с до неё пайетка вспыхивает; jolt — толчок вбок, если влетели с ходу, м, wane — на каком пути он гаснет, м; soft — доля полного хода: медленнее первой — прошли мягко, быстрее второй — толкнула в полную силу.
+   *  Рез: пока палец на дорожке, край не портит ни одна ткань — повадка остаётся в весе, скорости, звуке и отдаче. Вбок ткань добавляет только тому, кто уже за краем. pull — во сколько раз круче растёт увод; slip, from — быстрее from·vmax лезвия сносит наружу, м; drag — отставшие лезвия тянет к пальцу напрямик, через изгиб;
+   *  sway, hz, hold — полотно ходит под лезвиями: размах, м, раз в секунду, насколько лезвия идут за ним сами; bite — какую долю хода съедает смыкание; studs — у самой линии лежат крупные пайетки: одна на столько щелчков, от и до; за warn с до неё пайетка вспыхивает; jolt — толчок вбок, если влетели с ходу, м, wane — на каком пути он гаснет, м; soft — доля полного хода: медленнее первой — прошли мягко, быстрее второй — толкнула в полную силу; stop — какая доля хода остаётся после толчка.
    *  Шов: рулю ткань отвечает в тот же кадр, характер — в весе и скорости. rate, fast — ход; yaw — сколько поворота на палец (больше — руль мягче), center — насколько лапка сама возвращает к линии; bend — насколько ткань упирается на изгибе;
    *  nap, tide — ворс доворачивает ткань в одну сторону, рад, волнами через столько метров; breath, sec — ткань дышит: размах, рад, и период, с; hint — на столько секунд раньше это видно на самой ткани;
    *  beads — блёстки на линии: через сколько стежков от и до; warn — за сколько секунд до иглы она вспыхивает (под лапкой её не видно, а пальцу надо успеть отпустить); jab — толчок иглы, если влетели с ходу, м; soft — сколько стежков после отпускания игла идёт мягко. */
   hand: {
-    cotton:  { hard: 0,   cut: { pull: 0.92 }, sew: { center: 22 } },
-    satin:   { hard: 0.4, cut: { lead: 18, accel: 7, slip: 0.0043, from: 0.56 }, sew: { yaw: 0.52, yawK: 20, center: 10 } },
-    chiffon: { hard: 0.4, cut: { sway: 0.0052, hz: 0.85, grab: 0.60, pull: 1.06 }, sew: { breath: 0.16, sec: 2.6, hint: 0.45 } },
-    brocade: { hard: 0.5, cut: { vmax: 0.42, bite: 0.50, snip: 0.060, accel: 9, brake: 14, pull: 1.16 }, sew: { rate: 5.0, fast: 1.9, bend: 0.068, bendMax: 0.41, yaw: 0.44, center: 14 } },
-    velvet:  { hard: 0.8, cut: { vmax: 0.35, accel: 4.6, snip: 0.058, drag: 0.40, pull: 1.16 }, sew: { nap: 0.17, tide: 0.105, hint: 0.45, bendMax: 0.30, fast: 1.7 } },
-    sequin:  { hard: 1.0, cut: { jolt: 0.0240, wane: 0.020, studs: [3, 5], warn: 0.20, soft: [0.45, 0.72], snip: 0.046, pull: 1.42 }, sew: { beads: [8, 13], warn: 0.30, jab: 0.0046, soft: 1.6, fast: 1.45 } },
+    cotton:  { hard: 0,   cut: { pull: 0.92, glide: 0.52 }, sew: { center: 22 } },
+    satin:   { hard: 0.4, cut: { lead: 8.6, grab: 18, accel: 7, glide: 0.66, slip: 0.0043, from: 0.56 }, sew: { yaw: 0.52, yawK: 20, center: 10 } },
+    chiffon: { hard: 0.4, cut: { sway: 0.0052, hz: 0.85, hold: 0.60, pull: 1.06, glide: 0.58 }, sew: { breath: 0.16, sec: 2.6, hint: 0.45 } },
+    brocade: { hard: 0.5, cut: { vmax: 0.42, bite: 0.50, snip: 0.060, accel: 9, brake: 14, pull: 1.16, glide: 0.20 }, sew: { rate: 5.0, fast: 1.9, bend: 0.068, bendMax: 0.41, yaw: 0.44, center: 14 } },
+    velvet:  { hard: 0.8, cut: { vmax: 0.35, lead: 6.6, accel: 4.6, snip: 0.058, drag: 0.40, pull: 1.16, glide: 0.30 }, sew: { nap: 0.17, tide: 0.105, hint: 0.45, bendMax: 0.30, fast: 1.7 } },
+    sequin:  { hard: 1.0, cut: { jolt: 0.0240, wane: 0.020, studs: [3, 5], warn: 0.20, soft: [0.45, 0.72], stop: 0.42, snip: 0.046, pull: 1.42, glide: 0.24 }, sew: { beads: [8, 13], warn: 0.30, jab: 0.0046, soft: 1.6, fast: 1.45 } },
   },
 };
 /** Числа шага для семейства ткани: общие плюс повадка. Незнакомое семейство ведёт себя как хлопок. */
@@ -98,7 +102,7 @@ export const handOf = (kind, family) => ({ ...FEEL[kind], ...(FEEL.hand[family] 
 // ───────────────────────────── контур ─────────────────────────────
 
 /** Контур из точек: против часовой, углы скруглены, выборка гуще на изгибах. start — индекс точки, с которой начинаем резать.
- *  Возвращает { n, L, x, y, a, tx, ty, nx, ny, k, vlim, turn }: a — путь от начала, n — внешняя нормаль, turn — сколько линия повернула с начала, рад; последняя точка повторяет первую. */
+ *  Возвращает { n, L, x, y, a, tx, ty, nx, ny, k, vlim, fly }: a — путь от начала, n — внешняя нормаль, vlim — предел скорости по повороту, м/с, fly — 1, где впереди прямая и лезвия могут скользить; последняя точка повторяет первую. */
 export function contour(pts, { start = 0, round = FEEL.cut.round, step = 0.005 } = {}) {
   let P = pts.map((p) => [p[0], p[1]]);
   const M0 = P.length; if (Math.hypot(P[0][0] - P[M0 - 1][0], P[0][1] - P[M0 - 1][1]) < 1e-6) P.pop();
@@ -117,16 +121,16 @@ export function contour(pts, { start = 0, round = FEEL.cut.round, step = 0.005 }
   const kd = new Float64Array(D), h = L0 / D;
   for (let i = 0; i < D; i++) { const a = (i + D - 2) % D, b = (i + 2) % D, x1 = sx[i] - sx[a], y1 = sy[i] - sy[a], x2 = sx[b] - sx[i], y2 = sy[b] - sy[i]; kd[i] = Math.atan2(x1 * y2 - y1 * x2, x1 * x2 + y1 * y2) / (2 * h); }
   const idx = []; let acc = 1; for (let i = 0; i < D; i++) { let km = 0; for (let j = -5; j <= 5; j++) km = Math.max(km, Math.abs(kd[(i + j + D) % D])); acc += h / clamp(0.13 / (km + 1e-6), 0.0013, step); if (acc >= 1) { idx.push(i); acc -= 1; } }
-  const n = idx.length + 1, f = () => new Float32Array(n), C = { n, L: 0, x: f(), y: f(), a: f(), tx: f(), ty: f(), nx: f(), ny: f(), k: f(), vlim: f(), turn: f() };
+  const n = idx.length + 1, f = () => new Float32Array(n), C = { n, L: 0, x: f(), y: f(), a: f(), tx: f(), ty: f(), nx: f(), ny: f(), k: f(), vlim: f(), fly: f() };
   for (let i = 0; i < n; i++) { const q = idx[i % (n - 1)]; C.x[i] = sx[q]; C.y[i] = sy[q]; if (i) C.a[i] = C.a[i - 1] + Math.hypot(C.x[i] - C.x[i - 1], C.y[i] - C.y[i - 1]); }
   C.L = C.a[n - 1];
   for (let i = 0; i < n; i++) {
     const q = idx[i % (n - 1)], a = (q + D - 2) % D, b = (q + 2) % D, x = sx[b] - sx[a], y = sy[b] - sy[a], l = Math.hypot(x, y) || 1;
     C.tx[i] = x / l; C.ty[i] = y / l; C.nx[i] = y / l; C.ny[i] = -x / l;
     // кривизна, усреднённая на 26 мм, — от неё зависит, как быстро тут можно вести ножницы
-    let ks = 0, c = 0; const r = Math.round(0.013 / h); for (let j = -r; j <= r; j += 2) { ks += kd[(q + j + D * 2) % D]; c++; } C.k[i] = ks / c; C.vlim[i] = Math.min(FEEL.cut.vmax, FEEL.cut.turn / (Math.abs(C.k[i]) + 1e-6));
-    if (i) C.turn[i] = C.turn[i - 1] + Math.abs(C.k[i]) * (C.a[i] - C.a[i - 1]);
+    let ks = 0, c = 0; const r = Math.round(0.013 / h); for (let j = -r; j <= r; j += 2) { ks += kd[(q + j + D * 2) % D]; c++; } C.k[i] = ks / c; C.vlim[i] = Math.min(2, FEEL.cut.turn / (Math.abs(C.k[i]) + 1e-6));
   }
+  for (let i = 0; i < n; i++) { let k = 0; for (let j = i; j < n && C.a[j] - C.a[i] < FEEL.cut.glideL; j++) k = Math.max(k, Math.abs(C.k[j])); C.fly[i] = 1 - smooth(...FEEL.cut.glideK, k); }
   return C;
 }
 
@@ -150,89 +154,93 @@ function project(C, x, y, from, to, ref, out, way = null) {
 
 /** Новый рез. pts — [[x, y]…] в метрах стола или готовый contour(). opt: { start, seed, family — семейство ткани }.
  *  st: s 0..1 — пройдено; x, y, ang — где лезвия и куда смотрят; off — увод от линии, м (+ наружу); acc 0..1; done;
- *  own — куда тянет сама ткань, м; wave — на сколько полотно сейчас сдвинуто под лезвиями, м; F — числа этой ткани;
+ *  over — на сколько px палец за краем дорожки, side — с какой стороны (+ наружу); lat — насколько он в стороне от мела, м; go 0..1 — лезвия скользят по прямой, не щёлкая;
+ *  own — куда тянет сама ткань, м: на дорожке это только вид и звук; wave — на сколько полотно сейчас сдвинуто под лезвиями, м; F — числа этой ткани;
  *  studs — крупные пайетки у линии, stud — какая следующая, bump — чем кончилась последняя встреча: ±номер (минус — прошли мягко);
- *  v — м/с; snips — сомкнулись раз; ph 0..1 — раскрытие лезвий внутри одного смыкания; aim — докуда довёл палец, м; lat — увод пальца, м. */
+ *  v — м/с; snips — сомкнулись раз; ph 0..1 — раскрытие лезвий внутри одного смыкания; aim — докуда ведёт палец, м. */
 export function cutNew(pts = DEMO.patterns[0].pts, opt = {}) {
-  const C = pts.x ? pts : contour(pts, opt);
-  return { C, L: C.L, s: 0, a: 0, x: C.x[0], y: C.y[0], ang: Math.atan2(C.ty[0], C.tx[0]), off: 0, slope: 0, v: 0, acc: 1, sum: 0, done: false, snips: 0, ph: 0, aim: 0, lat: 0, down: false,
-    trail: new Float32Array(C.n), edge: new Float32Array(C.n), cutTo: 0, tx: 0, ty: 0, seed: opt.seed || 1, family: opt.family || 'cotton', F: handOf('cut', opt.family), own: 0, wave: 0, amp: 0, tw: 0, jolt: 0, studs: studsOf(C, handOf('cut', opt.family), opt.seed || 1), stud: 0, bump: 0, pace: 0, hand: null, _p: { a: 0, lat: 0, d: 0 }, _bot: null };
+  const C = pts.x ? pts : contour(pts, opt), F = handOf('cut', opt.family);
+  return { C, L: C.L, s: 0, a: 0, x: C.x[0], y: C.y[0], nx: C.nx[0], ny: C.ny[0], ang: Math.atan2(C.ty[0], C.tx[0]), off: 0, slope: 0, v: 0, go: 0, acc: 1, sum: 0, done: false, snips: 0, ph: 0, aim: 0, lat: 0, over: 0, side: 1, down: false,
+    edge: new Float32Array(C.n), cutTo: 0, seed: opt.seed || 1, family: opt.family || 'cotton', F, own: 0, wave: 0, amp: 0, tw: 0, jolt: 0, studs: studsOf(C, F, opt.seed || 1), stud: 0, bump: 0, pace: 0, hand: null, _bot: null };
 }
 /** Крупные пайетки у линии: k — на каком щелчке, side — куда толкнёт (+ наружу; лежит с другой стороны), big — размер, lit — вспыхнула, met — 0 впереди, 1 прошли мягко, 2 влетели. На углах их нет: там ножницы и так идут тихо. */
 function studsOf(C, F, seed) { const out = []; if (!F.studs) return out; const r = mulberry32(seed * 613 + 5), step = () => Math.round(lerp(F.studs[0], F.studs[1], r())); for (let k = step(); k * F.snip < C.L - F.finish - F.snip; k += step()) { const i = segAt(C, k * F.snip), o = { k, a: k * F.snip, side: r() < 0.5 ? -1 : 1, big: lerp(0.8, 1, r()), lit: false, met: 0 }; if (C.vlim[i] >= F.vmax * 0.98) out.push(o); } return out; }
 
-/** Увод пальца → увод лезвий: дрожь гасим, настоящий увод пропускаем. */
-export function magnet(lat, pull = 1) { const F = FEEL.cut, m = Math.abs(lat), g = lerp(F.pullNear, F.pullFar, smooth(F.near, F.far, m)) * pull; return clamp(lat * g, -F.offMax, F.offMax); }
+/** Насколько палец, что на over px за краем дорожки, уводит лезвия, 0..1: сперва (soft) не уводит вовсе, дальше — соразмерно. */
+export const drift = (over, pull = 1) => clamp((over - FEEL.grip.soft) / FEEL.grip.full * pull);
 /** Точка на расстоянии lat от линии в месте a. */
 const beside = (C, a, lat, out) => { const i = segAt(C, a), t = clamp((a - C.a[i]) / Math.max(1e-9, C.a[i + 1] - C.a[i])); out.x = lerp(C.x[i], C.x[i + 1], t) + lerp(C.nx[i], C.nx[i + 1], t) * lat; out.y = lerp(C.y[i], C.y[i + 1], t) + lerp(C.ny[i], C.ny[i + 1], t) * lat; return out; };
-/** Привычный увод: палец лёг мимо линии на base — это не ошибка; ближе к линии base тает и обратно не растёт. */
-const settle = (base, lat) => (base > 0 ? clamp(lat, 0, base) : -clamp(-lat, 0, -base));
 
-/** Палец коснулся стола в (x, y), м; u — метров в одном CSS px. Возвращает руку — её же и подавать в cutStep.
- *  Палец держит ножницы двумя способами сразу. «По линии»: он идёт по своей части линии (at), лезвия — на lag позади него (lag < 0 — впереди). «За собой»: лезвия повторяют его сдвиг (ox, oy).
- *  На прямой это одно и то же. У угла палец сам показывает, что имел в виду: движение вдоль линии даёт только один из способов (rT, rO — сколько пути каждый не объяснил), он и ведёт,
- *  второй подстраивается под него. Поэтому ехать по линии, пока ножницы стоят, нельзя. */
+/** Рука. Палец держит ножницы двумя способами: «по дорожке» — он сам на линии впереди лезвий, они идут к нему (on — палец у линии, at — в каком месте, d и lat0 — как далеко от мела);
+ *  «за собой» — взялся за ножницы, и они повторяют его движение (точка палец + ox, oy: to — где она на линии, e и lat1 — как далеко от мела). Что он имел в виду, не гадаем: за край дорожки палец вышел только тогда, когда вышел по обоим счётам, и настолько, насколько меньший из них.
+ *  line — чьё место на линии ведёт лезвия; спор решается, только когда ведущий за краем, а другой — нет. Памяти об уводе нет: вернулся — сразу ровно. */
+const newHand = () => ({ grip: true, down: false, x: 0, y: 0, u: 1, on: false, line: false, end: false, at: 0, d: 0, lat0: 0, to: 0, e: 0, lat1: 0, ox: 0, oy: 0, rx: 0, ry: 0, wx: 0, wy: 0, aim: 0, lat: 0, over: 0, side: 0, still: 0, calm: 0, _w: { x: 0, y: 0, k: 0 }, _t: { a: 0, lat: 0, d: 0 }, _p: { x: 0, y: 0 } });
+
+/** Палец коснулся стола в (x, y), м; u — метров в одном CSS px. Возвращает руку — её же и подавать в cutStep. */
 export function gripDown(st, x, y, u) {
-  const F = FEEL.grip, C = st.C, R = F.reach * u, g = st.hand || (st.hand = { grip: true, down: false, x: 0, y: 0, u: 1, on: false, by: 'line', at: 0, latT: 0, lag: 0, base: 0, ox: 0, oy: 0, ao: 0, rT: 0, rO: 0, rL: 0, end: false, aim: 0, lat: 0, still: 0, _w: { x: 0, y: 0, k: 0 }, _t: { a: 0, lat: 0, d: 0 }, _o: { a: 0, lat: 0, d: 0 }, _p: { x: 0, y: 0 } }), T = g._t;
-  g.down = true; g.x = x; g.y = y; g.u = u; g.still = 0; g.aim = st.a; g.lat = g.latT = g.rT = g.rO = g.rL = g._w.x = g._w.y = 0; g.end = false;
-  project(C, x, y, st.a - R, st.a + R, st.a, T); if (T.d > F.pad * u) { const { a, lat, d } = T; project(C, x, y, 0, C.L, st.a, T); if (T.d > F.pad * u * .7) { T.a = a; T.lat = lat; T.d = d; } }
-  if (C.L - st.a < R && T.d > F.on * u) { project(C, x, y, 0, R, 0, g._o); if (g._o.d < Math.min(T.d, F.pad * u * .7)) { T.a = C.L; T.lat = T.d = 0; g.end = true; } } // контур замкнут: палец уже за его концом — осталось дорезать
-  g.on = T.d < F.pad * u; g.by = g.on && T.a > st.a - F.on * u ? 'line' : 'body'; g.at = T.a; g.base = T.lat; g.lag = T.a - st.a; if (g.on && T.a > C.L - 4 * u) g.end = true; // коснулся самого конца — вести больше некуда
-  if (g.by === 'line') { if (g.lag < R) g.lag = Math.min(g.lag, F.lag * u); g.aim = g.end ? C.L : Math.max(st.a, T.a - g.lag); mark(st, st.a, Math.max(st.a, T.a), st.off, 0); } // рядом — лезвия сразу подбегают; далеко впереди — нагоняют по ходу
-  hitch(C, g); return g;
+  const F = FEEL.grip, W = F.lane * u, g = st.hand || (st.hand = newHand());
+  g.down = true; g.end = g.on = false; g.at = st.a; g.x = x; g.y = y; g.u = u; g.still = g.calm = g._w.x = g._w.y = 0; g._w.k = F.turn * u;
+  find(st, g, true); g.line = g.on && g.at > st.a + F.ahead * u;
+  if (g.d > W * .6 && past(st, g, x, y, g.d, st.a)) g.end = true; hold(st, g); rule(st, g); return g;
 }
 /** Палец проехал в (x, y). */
 export function gripMove(st, x, y) {
-  const g = st.hand; if (!g?.down) return g; const x0 = g.x, y0 = g.y, m = Math.hypot(x - x0, y - y0); if (m < .02 * g.u) return g; if (m > .5 * g.u) g.still = 0; const n = clamp(Math.ceil(m / (FEEL.grip.step * g.u)), 1, 40); for (let i = 1; i <= n; i++) slide(st, g, lerp(x0, x, i / n), lerp(y0, y, i / n), m / n); return g;
+  const g = st.hand; if (!g?.down) return g; const x0 = g.x, y0 = g.y, m = Math.hypot(x - x0, y - y0); if (m < .02 * g.u) return g; if (m > .5 * g.u) g.calm = 0;
+  const n = clamp(Math.ceil(m / (FEEL.grip.step * g.u)), 1, 40); for (let i = 1; i <= n; i++) slide(st, g, lerp(x0, x, i / n), lerp(y0, y, i / n), m / n, i === n); return g;
 }
-/** Палец замер, ножницы дошли до своего места и стоят — разбираем, не ждёт ли он их. */
-function round(st, g) {
-  const F = FEEL.grip, C = st.C, u = g.u, line = g.by === 'line', x = g.x + (line ? 0 : g.ox), y = g.y + (line ? 0 : g.oy), was = g.aim, from = line ? g.at : was, end = Math.min(C.L, from + F.beyond * u), late = g.still > F.wait;
-  const go = (to, lat) => { mark(st, was, to, g.lat, lat); g.aim = to; g.lat = lat; if (line) hitch(C, g); else g.ao = to; };
-  // важно, где палец стоит, а не куда ехал: у самого угла это разные места — подтягиваемся к нему
-  const O = project(C, x, y, from, end, from, g._o); if (O.a > from + u) { if (!line) { go(O.a, O.lat); return; } g.at = O.a; const to = O.a - Math.max(0, g.lag); if (to > was + u) { go(to, g.lat); return; } }
-  // палец на линии чуть впереди лезвий, ближе обычного отставания, — ждёт их под собой: подъезжаем; запас по ходу наберётся снова
-  const gap = g.at - was; if (g.on && late && gap > 4 * u && gap < (F.rest - 1) * u) { const to = g.at; g.by = 'line'; g.lag = g.rT = 0; mark(st, was, to, g.lat, g.latT); g.aim = to; g.lat = g.latT; hitch(C, g); return; }
-  // срезал угол изнутри: рядом две стороны, и ближняя держит лезвия перед поворотом. Почти поровну — за угол сразу; ближе к своей — чуть погодя и только если палец шёл уже вдоль следующей: рука обошла угол и ждёт, ножницы возвращаются к ней сами. Замер перед углом, не свернув, — просто думает
-  const d = (i) => Math.hypot(C.x[i] - x, C.y[i] - y), along = (i) => g._w.x * C.tx[i] + g._w.y * C.ty[i], i0 = segAt(C, from), here = along(i0), past = late && here < .7 * Math.hypot(g._w.x, g._w.y); let best = -1, own = d(i0); for (let i = i0 + 1; i < C.n && C.a[i] <= from + 12 * u; i++) own = Math.min(own, d(i));
-  for (let i = i0 + 2; i < C.n - 1 && C.a[i] <= end; i++) { const q = d(i); if (q <= d(i - 1) && q < d(i + 1) && C.a[i] > from + 8 * u && (q < F.far * u && q < own + F.near * u || past && q < F.wide * u && along(i) > here)) best = i; }
-  if (best < 0) { if (past && !line && project(C, g.x, g.y + F.lag * u, was, end, was, O).a > was + 3 * u && O.d < F.pad * u) { go(O.a, clamp(O.lat, -F.leash * u, F.leash * u)); hitch(C, g); } return; } // за углом ничего, но рука уже свернула — берёмся заново: лезвия там, где палец держал бы их, только что взявшись
-  let lat = (x - C.x[best]) * C.nx[best] + (y - C.y[best]) * C.ny[best]; const k = F.leash * u / Math.abs(lat); g.rT = g.rO = 0; if (line) { g.at = C.a[best]; g.latT = 0; g.base = lat; const to = Math.max(was, g.at - Math.max(0, g.lag)); g.lag = Math.min(g.lag, g.at - to); go(to, 0); return; }
-  if (k < 1) { g.ox += (C.x[best] - x) * (1 - k); g.oy += (C.y[best] - y) * (1 - k); lat *= k; } g.on = false; go(C.a[best], lat);
+/** Палец ушёл: лезвия дойдут до места, куда он их привёл. Ушёл из-за края — остаются, где стоят. */
+export function gripUp(st) { const g = st?.hand; if (!g?.down) return; g.down = false; if (g.over > 0 && !g.end) g.aim = st.a; g.over = 0; }
+/** Контур замкнут: рука (она у места at линии, в d от неё) уже повернула за его конец, на первую сторону, — осталось дорезать. */
+const past = (st, g, x, y, d, at) => { const F = FEEL.grip, C = st.C, u = g.u, T = g._t; if (C.L - st.a > F.reach * u || C.L - at > F.beyond * u) return false; project(C, x, y, 0, F.reach * u, 0, T, g._w); return T.a > F.ahead * u && T.d < Math.min(d, F.lane * u); };
+/** Ищем палец на дорожке впереди лезвий; behind — и на готовом разрезе за ними: там пальцу место, только если он держит кольца. Нет его там — дорожка остаётся, какой была. */
+function find(st, g, behind) {
+  const F = FEEL.grip, C = st.C, u = g.u, W = F.lane * u, T = g._t, to = st.a + F.reach * u; project(C, g.x, g.y, st.a - F.near * u, g.on ? Math.min(to, Math.max(g.at, st.a) + F.beyond * u) : to, clamp(g.at, st.a, to), T, g._w);
+  if (T.d > W) { if (!behind) { if (g.on) return; } else { const { a, d, lat } = T; project(C, g.x, g.y, st.a - F.back * u, st.a, st.a, T, g._w); if (T.d > W) { if (g.on) return; T.a = a; T.d = d; T.lat = lat; } } } g.on = T.d <= W; g.at = T.a; g.d = T.d; g.lat0 = T.lat;
 }
-/** Палец ушёл. */
-export function gripUp(st) { if (st?.hand) st.hand.down = false; }
-/** «За собой» начинает заново от того места, куда ведёт палец сейчас: лезвия не прыгают. */
-const hitch = (C, g) => { beside(C, g.aim, g.lat, g._p); g.ox = g._p.x - g.x; g.oy = g._p.y - g.y; g.ao = g.aim; };
-/** Запомнить увод руки на участке пути: лезвия пройдут там же, даже если отстали. */
-function mark(st, from, to, lat0, lat1) { const C = st.C, T = st.trail; if (to > from) for (let i = segAt(C, from) + 1; i < C.n && C.a[i] <= to; i++) T[i] = lerp(lat0, lat1, (C.a[i] - from) / (to - from)); const i = segAt(C, to); T[i] = T[Math.min(C.n - 1, i + 1)] = lat1; }
-function slide(st, g, x, y, d) {
-  if (g.end) { g.x = x; g.y = y; return; } // довёл до конца — дальше палец может ехать куда угодно
-  const F = FEEL.grip, C = st.C, u = g.u, T = g._t, O = g._o, was = Math.max(g.aim, st.a), lat0 = g.lat, latT0 = g.latT, at0 = g.at, keep = Math.exp(-d / (F.mind * u)), doubt = F.doubt * u, W = g._w, wk = Math.exp(-d / (12 * u)); if (d > 1e-9) { W.x = W.x * wk + (x - g.x) / d * (1 - wk); W.y = W.y * wk + (y - g.y) / d * (1 - wk); } W.k = F.turn * u; g.x = x; g.y = y;
-  // «по линии»: где палец на своей части линии и насколько он мимо неё
-  let aT = -1, go0 = 0; if (g.on) {
-    project(C, x, y, at0 - d * 1.5 - 8 * u, at0 + d * 2 + F.pad * u, at0, T, W); const go = go0 = Math.max(0, T.a - at0), far = F.lag * u; g.at = T.a; g.base = settle(g.base, T.lat); g.latT = T.lat - g.base; g.rT = g.rT * keep + d - clamp(T.a - at0, -d, d);
-    if (g.lag > far) g.lag = Math.max(far, g.lag - go); else if (g.lag > -F.on * u && g.lag < F.rest * u) g.lag += go * F.slack;
-    aT = g.at - (g.lag > 0 ? g.lag * smooth(0, F.home * u, C.L - g.at) : g.lag); if (T.d > F.pad * u) g.on = false;
-  }
-  // «за собой»: где на линии точка, которую палец ведёт
-  project(C, x + g.ox, y + g.oy, Math.max(was - FEEL.cut.back, st.a), was + FEEL.cut.ahead, was, O, W); g.rO = g.rO * keep + d - clamp(O.a - g.ao, -d, d); g.ao = O.a;
-  g.rL = g.on && T.d < F.exact * u && O.d > T.d + F.exact * u ? g.rL + go0 : 0; // палец точно на мелу, а точка, которую он «ведёт», — мимо
-  if (O.d > F.leash * u) { const k = F.leash * u / O.d; beside(C, O.a, 0, g._p); g.ox += (g._p.x - x - g.ox) * (1 - k); g.oy += (g._p.y - y - g.oy) * (1 - k); O.lat *= k; }
-  const was1 = g.by; if (!g.on) g.by = 'body'; else if (was1 === 'line' ? g.rT > g.rO + doubt : g.rO > g.rT + (g.lag < 0 ? F.push * u : doubt) || g.rL > F.trace * u && g.rT < doubt * .6) g.by = was1 === 'line' ? 'body' : 'line';
-  const line = g.by === 'line', more = line ? O.a : aT; let aim = line ? aT : O.a; if (line ? g.rO < doubt : g.on && g.lag > 0 && g.rT < doubt) aim = Math.max(aim, Math.min(more, aim + doubt * 1.5));
-  if (aim > C.L - 4 * u || g.on && g.at > C.L - 4 * u && g.rT < doubt) { g.end = true; g.aim = C.L; return; } g.aim = aim = clamp(aim, st.a, C.L);
-  // увод руки. На прямой лезвия отвечают на него сразу; если между ними и пальцем угол — повторяют его там, где он случился
-  if (line) {
-    const a = Math.min(st.a, g.at), b = Math.max(aim, g.at), k = (1 - smooth(.35, .8, C.turn[segAt(C, Math.min(C.L, b + F.pad * u))] - C.turn[segAt(C, a)])) * (1 - smooth(F.lag * 1.6 * u, F.lag * 2.4 * u, g.at - st.a));
-    if (g.at >= aim) { mark(st, Math.max(at0, st.a), g.at, latT0, g.latT); if (k > 0) for (let q = segAt(C, st.a); q < C.n && C.a[q] < g.at; q++) st.trail[q] = lerp(st.trail[q], g.latT, k); g.lat = at(C, st.trail, aim); }
-    else { g.lat = g.latT * (g.lag < -F.reach * .6 * u ? 1 : k); mark(st, was, aim, lat0, g.lat); }
-  } else { g.lat = O.lat; mark(st, was, aim, lat0, g.lat); }
-  // второй способ подстраивается под того, кто ведёт
-  if (line) { if (g.rO > g.rT + doubt || aim - O.a > doubt * .5) { hitch(C, g); g.rO = g.rT; } }
-  else if (g.on) { if (g.rT > g.rO + doubt) g.on = false; else g.lag = Math.min(g.lag, g.at - aim); }
-  if (!g.on) { project(C, x, y, aim - F.reach * u, aim + F.reach * u, aim, T); if (T.d < F.on * u) { g.on = true; g.at = T.a; g.base = T.lat; g.lag = T.a - aim; g.latT = 0; g.rT = g.rO; } }
+/** Держит ножницы сбоку, а место под рукой ушло с линии. Либо сдвиг прежний, только ножницы уже на другой стороне угла; либо рука держит кольца, и сдвиг повернулся вместе с ними — ровно такой, какой был при касании (rx, ry — вдоль лезвий и поперёк). Подошло — ошибки нет. Кто ведёт по дорожке, тому кольца ни к чему: вышел — значит, вышел. */
+function rings(st, g) {
+  const F = FEEL.grip, C = st.C, u = g.u, W = F.lane * u, T = g._t, from = st.a - F.back * .5 * u, to = st.a + F.beyond * .7 * u;
+  for (let k = -1; k < (!g.line && Math.hypot(g.rx, g.ry) > W ? 5 : 0); k++) { let { ox, oy } = g; if (k >= 0) { const i = segAt(C, Math.min(C.L, st.a + k * 18 * u)); ox = C.tx[i] * g.rx + C.nx[i] * g.ry; oy = C.ty[i] * g.rx + C.ny[i] * g.ry; }
+    project(C, g.x + ox, g.y + oy, from, to, clamp(g.to, from, to), T, g._w); if (T.d <= W && (k < 0 || T.a > st.a - F.near * u)) { g.ox = ox; g.oy = oy; g.to = T.a; g.e = T.d; g.lat1 = T.lat; return; } }
 }
+/** «За собой» — заново: палец держит точку линии a, в стороне от мела на lat. */
+const take = (st, g, a, lat) => { beside(st.C, a, lat, g._p); g.ox = g._p.x - g.x; g.oy = g._p.y - g.y; g.to = a; g.lat1 = lat; g.e = Math.abs(lat); };
+/** Каким сдвиг руки был при касании: wx, wy — по столу, rx, ry — вдоль лезвий и поперёк. */
+const hold = (st, g) => { const C = st.C, i = segAt(C, st.a); take(st, g, st.a, 0); g.wx = g.ox; g.wy = g.oy; g.rx = g.ox * C.tx[i] + g.oy * C.ty[i]; g.ry = g.ox * C.nx[i] + g.oy * C.ny[i]; };
+/** Палец сам и есть та точка, которую держит. */
+const same = (g) => { g.ox = g.oy = g.rx = g.ry = 0; g.to = g.at; g.lat1 = g.lat0; g.e = g.d; };
+function slide(st, g, x, y, d, last) {
+  const F = FEEL.grip, C = st.C, u = g.u, T = g._t, W = F.lane * u, w = g._w, keep = Math.exp(-d / (12 * u)); if (d > 1e-9) { w.x = w.x * keep + (x - g.x) / d * (1 - keep); w.y = w.y * keep + (y - g.y) / d * (1 - keep); } g.x = x; g.y = y; if (g.end) return; // довёл до конца — дальше палец может ехать куда угодно
+  if (g.on) { project(C, x, y, Math.max(g.at - d * 1.5 - 8 * u, st.a - F.back * u), g.at + d * 2 + 30 * u, g.at, T, w); g.at = T.a; g.d = T.d; g.lat0 = T.lat; if (T.d > W + F.lost[1] * u || T.a < st.a - (F.back - 1) * u) g.on = false; }
+  if (last && !(g.on && g.d <= W)) find(st, g, Math.hypot(g.ox, g.oy) > W); // потерял дорожку и снова на ней — где угодно впереди
+  project(C, x + g.ox, y + g.oy, Math.max(st.a - F.back * .5 * u, g.to - d - 40 * u), Math.max(st.a, g.to) + d * 2 + 60 * u, g.to, T, w); g.to = T.a; g.e = T.d; g.lat1 = T.lat;
+  if (last && g.e > W) rings(st, g);
+  if (g.e <= W && Math.hypot(g.ox, g.oy) > W) { const k = g.lat1 * (1 - Math.exp(-d / (F.centre * u))), i = segAt(C, g.to); g.ox -= C.nx[i] * k; g.oy -= C.ny[i] * k; g.lat1 -= k; g.e = Math.max(0, g.e - Math.abs(k)); } // держит ножницы сбоку, а не ведёт по мелу: привычный сдвиг руки — не ошибка
+  if (last && (g.on && past(st, g, x, y, g.d, g.at) || past(st, g, x + g.ox, y + g.oy, g.e, g.to))) g.end = true;
+  rule(st, g);
+}
+/** Чьё место ведёт лезвия и насколько палец за краем. */
+function rule(st, g) {
+  const F = FEEL.grip, C = st.C, u = g.u; let a = g.on ? Math.max(0, g.d / u - F.lane) : 1e3, b = Math.max(0, g.e / u - F.lane);
+  if (g.line) { if (a > 0 && b === 0) { if (!g.on || g.at < st.a + F.ahead * u) { g.line = false; if (g.to < st.a) take(st, g, st.a, 0); } } else if (a === 0 && b > 0) { same(g); b = 0; } }
+  else if (a === 0 && g.at > st.a + F.ahead * u) { if (b > 0 || g.to < st.a - F.near * u || Math.hypot(g.ox, g.oy) < F.near * u) { g.line = true; if (b > 0 || g.to < st.a) { same(g); b = 0; } } }
+  else if (a === 0 && b > 0 && Math.hypot(g.ox, g.oy) > F.lane * u) { take(st, g, g.to, 0); b = 0; } // палец позади лезвий, на готовом разрезе: держит кольца, и они повернулись вместе с ножницами
+  if (a > 0 && b > 0 && g.to < st.a && !(g.on && g.at > st.a)) { project(C, g.x, g.y, st.a - F.back * 2 * u, st.a, st.a, g._t); if (g._t.d <= F.lane * u) { g.over = g.side = 0; g.lat = g._t.lat; g.aim = Math.max(0, st.a - F.near * u); return; } } // вернулся по готовому разрезу — это не промах: ножницы ждут
+  const line = a < b || g.line && (a === b || b === 0); g.over = Math.min(a, b); g.lat = line ? g.lat0 : g.lat1; g.side = g.over > 0 ? Math.sign(g.lat) || 1 : 0; g.aim = Math.max(0, line ? g.at : g.to); g.tight = !line; // вёл по дорожке и вышел, а «за собой» всё ещё сходится — лезвия идут туда же, куда шли
+  if (g.end || g.over === 0 && g.aim > C.L - F.last * u) { g.end = true; g.over = 0; g.aim = C.L; }
+}
+/** Ножницы дошли и стоят, палец ждёт или уехал. */
+function wait(st, g) {
+  const F = FEEL.grip, C = st.C, u = g.u; if (!g.end && !(g.on && g.d <= F.lane * u && g.at > st.a - F.near * u)) { project(C, g.x, g.y, st.a, C.L, st.a, g._t); const T = g._t; if (T.d <= F.lane * u && T.a > st.a + F.ahead * u) { g.on = g.line = true; g.at = T.a; g.d = T.d; g.lat0 = T.lat; same(g); g.still = 0; return rule(st, g); } } // рука уехала дальше, и она на дорожке — где бы ни была, ножницы идут к ней
+  if (!g.end && (g.over > 0 || g.tight && g.to < st.a + F.ahead * u) && Math.hypot(g.wx, g.wy) > 0) { const T = g._t; project(C, g.x + g.wx, g.y + g.wy, st.a, st.a + F.beyond * u, st.a, T); if (T.d <= F.lane * (g.over > 0 ? 1 : 2) * u && T.a > st.a + F.ahead * u) { g.line = false; if (T.d <= F.lane * u) { g.ox = g.wx; g.oy = g.wy; g.to = T.a; g.e = T.d; g.lat1 = T.lat; } else take(st, g, T.a, 0); g.still = 0; return rule(st, g); } } // держит сбоку, а место под рукой осталось позади или ушло с линии: меряем от сдвига, какой был при касании
+  const line = !g.tight, x = g.x + (line ? 0 : g.ox), y = g.y + (line ? 0 : g.oy), from = line ? g.at : g.to; if (g.over > 0 || g.end) return; if (C.L - from < F.last * 2 * u) { g.end = true; return rule(st, g); }
+  // срезал угол внутри дорожки: рядом две стороны, ближняя держит лезвия перед поворотом. Почти поровну — рука уже за углом, ножницы заходят туда сами
+  const q = (i) => Math.hypot(C.x[i] - x, C.y[i] - y), i0 = segAt(C, from); let own = q(i0), best = -1; for (let i = i0 + 1; i < C.n && C.a[i] <= from + 12 * u; i++) own = Math.min(own, q(i));
+  for (let i = i0 + 2; i < C.n - 1 && C.a[i] <= from + F.beyond * u; i++) { const d = q(i); if (d <= q(i - 1) && d < q(i + 1) && C.a[i] > from + 8 * u && d < F.lane * u && d < own + F.over * u) best = i; }
+  if (best < 0) return; g.still = 0; if (line) { g.at = C.a[best]; g.d = q(best); g.lat0 = (x - C.x[best]) * C.nx[best] + (y - C.y[best]) * C.ny[best]; } else take(st, g, C.a[best], 0); rule(st, g);
+}
+/** Боты и симулятор: точка стола { down, x, y } — тот же палец, что и у игрока, только он всегда ведёт по дорожке: ножницы сбоку не держит. */
+const guide = (st, inp) => { const g = st.hand; if (!inp.down) { gripUp(st); return g; } if (g?.down) return gripMove(st, inp.x, inp.y); const h = gripDown(st, inp.x, inp.y, FEEL.grip.unit); h.line = true; same(h); rule(st, h); return h; };
 /** Смыкание тугой ткани: 0 — лезвия идут свободно, 1 — жмём. ph — фаза щелчка. */
 export const grip = (ph) => smooth(0.34, 0.58, ph) * (1 - smooth(0.90, 1, ph));
 
@@ -240,35 +248,37 @@ export const grip = (ph) => smooth(0.34, 0.58, ph) * (1 - smooth(0.90, 1, ph));
 const chord = (C, a, b) => { if (b <= a) return 0; const i = segAt(C, a); return clamp((at(C, C.x, b) - at(C, C.x, a)) * C.nx[i] + (at(C, C.y, b) - at(C, C.y, a)) * C.ny[i], -0.013, 0.013); };
 
 /** Через сколько секунд лезвия дойдут до места to, если рука не притормозит: её недавний ход, повороты на пути и разгон. */
-const soon = (st, to) => { const C = st.C, F = st.F; if (to - st.a > F.warn * F.vmax) return 9; let t = 0, a = st.a, v = Math.max(st.v, 0.05); for (let i = segAt(C, a) + 1; i < C.n && a < to; i++) { const ds = Math.min(to, C.a[i]) - a; if (ds <= 0) continue; v = Math.min(C.vlim[i], Math.max(st.pace, 0.15), Math.sqrt(v * v + 2 * F.accel * ds)); t += ds / v; a += ds; } return t; };
+const soon = (st, to) => { const C = st.C, F = st.F; if (to - st.a > F.warn * F.vmax * (1 + F.glide)) return 9; let t = 0, a = st.a, v = Math.max(st.v, 0.05); for (let i = segAt(C, a) + 1; i < C.n && a < to; i++) { const ds = Math.min(to, C.a[i]) - a; if (ds <= 0) continue; v = Math.min(C.vlim[i], Math.max(st.pace, 0.15), Math.sqrt(v * v + 2 * F.accel * ds)); t += ds / v; a += ds; } return t; };
 
-/** Шаг реза. inp — рука из gripDown / gripMove (палец) или { down, x, y } — точка стола, куда вести лезвия (боты). */
+/** Шаг реза. inp — рука из gripDown / gripMove (палец) или { down, x, y } — точка стола, где палец (боты). */
 export function cutStep(st, inp, dt) {
-  const F = st.F, C = st.C; if (st.done) { st.v = 0; return st; }
-  dt = clamp(dt, 0, FEEL.dtMax);
-  if (inp.down && inp.grip) { if ((inp.still += dt) > FEEL.grip.still && !inp.end && st.a > inp.aim - inp.u) round(st, inp); st.aim = Math.max(st.a, inp.aim); st.lat = inp.lat; st.down = true; }
-  else if (inp.down) {
-    // палец проецируется на контур рядом с прошлым местом; след его увода запоминаем — ножницы пройдут там же, даже если отстали
-    const was = st.down ? st.aim : st.a, lat0 = st.down ? st.lat : st.off, p = project(C, inp.x, inp.y, Math.max(was - F.back, st.a), was + F.ahead + (st.down ? 0 : 0.03), was, st._p);
-    if (p.a > was) for (let i = segAt(C, was) + 1; i < C.n && C.a[i] <= p.a; i++) st.trail[i] = lerp(lat0, p.lat, (C.a[i] - was) / (p.a - was));
-    else { const i = segAt(C, p.a); st.trail[i] = st.trail[Math.min(C.n - 1, i + 1)] = p.lat; }
-    st.aim = p.a; st.lat = p.lat; st.down = true;
-  } else { st.down = false; st.aim = st.hand ? Math.max(st.a, st.hand.aim) : st.a; st.lat = damp(st.lat, 0, 10, dt); } // палец ушёл — лезвия доходят туда, где он уже провёл
+  const F = st.F, C = st.C, Q = FEEL.grip; if (st.done) { st.v = 0; return st; }
+  dt = clamp(dt, 0, FEEL.dtMax); const g = inp.grip ? inp : guide(st, inp), down = st.down = !!g?.down;
+  if (down) {
+    if (st.a > g.aim - g.u) { if ((g.still += dt) > Q.wait) wait(st, g); } else g.still = 0;
+    if ((g.calm += dt) > Q.rest && g.over > 0) { hold(st, g); g.line = false; rule(st, g); } // замер за краем — взялся заново: дальше ведёт ножницы отсюда
+    st.over = g.over; if (g.side) st.side = g.side; st.lat = g.lat;
+  } else { st.over = 0; st.lat = damp(st.lat, 0, 10, dt); } // палец ушёл — лезвия доходят туда, где он уже провёл
+  st.aim = g ? Math.max(st.a, g.aim) : st.a;
+  const { over } = st, slow = lerp(1, Q.slow, smooth(0, Q.soft * 2, over)) * (1 - smooth(Q.lost[0], Q.lost[1], over)), bad = drift(over, F.pull), out = smooth(Q.soft, Q.soft * 2.4, over), tie = down && !g.tight ? F.lead : F.grab;
   for (let left = dt; left > 1e-6; left -= FEEL.dt) {
-    const h = Math.min(left, FEEL.dt), tail = C.L - st.a < F.finish; // последний кусочек — сами
-    const lim = Math.min(F.vmax, at(C, C.vlim, Math.min(C.L, st.a + 0.006))) * (F.bite ? 1 - F.bite * grip(st.ph) : 1), want = tail ? Math.min(lim, F.vmax * 0.6) : Math.min(lim, (st.aim - st.a) * F.lead);
+    const h = Math.min(left, FEEL.dt), tail = C.L - st.a < F.finish, pull = (st.aim - st.a) * tie; // tail — последний кусочек: сами
+    st.go += clamp((!tail && over === 0 && pull > F.vmax * 0.9 ? at(C, C.fly, st.a) : 0) - st.go, -F.fall * h, F.rise * h); // палец впереди, линия прямая — лезвия скользят
+    const lim = Math.min(F.vmax * (1 + F.glide * st.go), at(C, C.vlim, Math.min(C.L, st.a + 0.006))) * (F.bite ? 1 - F.bite * (1 - 0.6 * st.go) * grip(st.ph) : 1), want = tail ? Math.min(lim, F.vmax * 0.6) : Math.min(lim * slow, pull);
     st.v = want > st.v ? Math.min(want, st.v + F.accel * h) : Math.max(want, st.v - F.brake * h);
     if (F.jolt) st.pace = st.v > st.pace ? st.v : damp(st.pace, st.v, 1.8, h); // недавний ход руки: притормозила на углу — сейчас снова разгонится
     if (F.sway) { st.amp = damp(st.amp, tail ? 0 : clamp(st.v / F.vmax * 1.25), 4.5, h); st.tw += h * F.hz * Math.PI * 2; st.wave = F.sway * st.amp * (Math.sin(st.tw) * 0.8 + Math.sin(st.tw * 1.7 + 1) * 0.2); }
     const da = Math.min(st.v * h, C.L - st.a, tail ? 1 : Math.max(0, st.aim - st.a)); if (da <= 0) { if (st.v < 1e-4) st.v = 0; continue; }
-    // повадка ткани: атлас сносит на ходу, бархат тянет к убежавшему пальцу, шифон уходит из-под лезвий, пайетки толкают
-    let own = 0; if (F.slip) own += F.slip * smooth(F.from, 1, st.v / F.vmax); if (F.drag) own += F.drag * chord(C, st.a, Math.min(st.aim, st.a + 0.05)); if (F.sway) own -= st.wave * (1 - F.grab); if (F.jolt) own += st.jolt *= Math.exp(-da / F.wane);
-    st.own = tail ? 0 : own; const target = tail ? 0 : clamp(magnet(at(C, st.trail, st.a), F.pull) + own, -F.offMax, F.offMax), off0 = st.off; st.off += (target - st.off) * (1 - Math.exp(-da / (F.bite ? F.settle / Math.max(0.15, 1 - 0.8 * grip(st.ph)) : F.settle)));
+    // повадка ткани: атлас скользит на ходу, бархат тянет к убежавшему пальцу, шифон ходит под лезвиями, пайетки толкают. Пока палец на дорожке, это видно и слышно, но край ровный
+    let own = 0; if (F.slip) own += F.slip * smooth(F.from, 1, st.v / F.vmax); if (F.drag) own += F.drag * chord(C, st.a, Math.min(st.aim, st.a + 0.05)); if (F.sway) own -= st.wave * (1 - F.hold); if (F.jolt) own += st.jolt *= Math.exp(-da / F.wane);
+    st.own = tail ? 0 : own; const to = tail || !over ? 0 : clamp(st.side * F.offMax * bad + own * out, -F.offMax, F.offMax), off0 = st.off, away = Math.abs(to) > Math.abs(st.off) || to * st.off < 0;
+    st.off += (to - st.off) * (1 - Math.exp(-da / (away ? F.settle / (F.bite ? Math.max(0.15, 1 - 0.8 * grip(st.ph)) : 1) : F.home))); if (!to && Math.abs(st.off) < 1e-5) st.off = 0;
     st.slope = damp(st.slope, (st.off - off0) / da, 40, h);
     st.a += da; st.sum += da * lerp(1, F.floor, smooth(F.good, F.bad, Math.abs(st.off)));
     for (let i = st.cutTo; i < C.n && C.a[i] <= st.a + 1e-6; i++) { st.edge[i] = st.off; st.cutTo = i + 1; } // какой вышла кромка в каждой точке
-    const c = st.a / F.snip, k = Math.floor(c); st.ph = c - k; const q = st.studs[st.stud]; if (q && !q.lit && soon(st, q.a) < F.warn) q.lit = true; if (k > st.snips) { st.snips = k; if (q && k >= q.k) { const hard = smooth(F.soft[0], F.soft[1], st.v / F.vmax); st.jolt = q.side * F.jolt * q.big * lerp(0.12, 1, hard); q.met = hard > 0.5 ? 2 : 1; st.stud++; st.bump = hard > 0.5 ? st.stud : -st.stud; } }
-    if (st.a >= C.L - 1e-5) { st.a = C.L; st.done = true; st.v = 0; st.edge[C.n - 1] = st.edge[0]; st.cutTo = C.n; break; }
+    const c = st.a / F.snip, k = Math.floor(c); st.ph = c - k; const q = st.studs[st.stud]; if (q && !q.lit && soon(st, q.a) < F.warn) q.lit = true;
+    if (k > st.snips) { st.snips = k; if (q && k >= q.k) { const hard = smooth(F.soft[0], F.soft[1], st.v / F.vmax); st.jolt = q.side * F.jolt * q.big * lerp(0.12, 1, hard); q.met = hard > 0.5 ? 2 : 1; st.stud++; st.bump = hard > 0.5 ? st.stud : -st.stud; st.v *= lerp(1, F.stop, hard); st.go *= 1 - hard; } }
+    if (st.a >= C.L - 1e-5) { st.a = C.L; st.done = true; st.v = st.go = 0; st.edge[C.n - 1] = st.edge[0]; st.cutTo = C.n; break; }
   }
   st.s = st.a / C.L; st.acc = st.a > 0 ? st.sum / st.a : 1;
   const i = segAt(C, st.a), t = clamp((st.a - C.a[i]) / Math.max(1e-9, C.a[i + 1] - C.a[i])), nx = lerp(C.nx[i], C.nx[i + 1], t), ny = lerp(C.ny[i], C.ny[i + 1], t);
@@ -402,28 +412,25 @@ export function handTrace(list, n = 32) {
 /** Руки ботов. amp — размах увода пальца, м (рез) или доля руля (шов); lead, speed — насколько и как быстро палец ведёт вперёд; clip — срезает изгибы;
  *  lag — реакция, 1/с; bend — какую долю изгиба подхватывает рулём; fix — как сильно правит увод, 1/м; ahead — смотрит вперёд, м. */
 export const BOT = {
-  novice: { cut: { lead: 0.042, speed: 0.30, amp: 0.0280, clip: 0.00030 }, sew: { lag: 2.5, bend: 0.40, fix: 36, amp: 0.55, ahead: 0 } },
-  good: { cut: { lead: 0.030, speed: 0.40, amp: 0.0078, clip: 0 }, sew: { lag: 11, bend: 0.96, fix: 95, amp: 0.20, ahead: 0.006 } },
+  novice: { cut: { lead: 0.050, speed: 0.30, amp: 0.0420, wide: 2.5, far: 0.0420, every: [0.5, 1.5], last: [0.6, 1.2] }, sew: { lag: 2.5, bend: 0.40, fix: 36, amp: 0.55, ahead: 0 } },
+  good: { cut: { lead: 0.085, speed: 0.60, amp: 0.0078, wide: 1, far: 0 }, sew: { lag: 11, bend: 0.96, fix: 95, amp: 0.20, ahead: 0.006 } },
 };
 /** Во сколько раз мастер режет эту ткань медленнее хлопка: по нему auto() считает, насколько ускорить показ. */
 export const TEMPO = { satin: 0.68, brocade: 0.69, velvet: 0.79, sequin: 0.76 };
-/** Обратное к магниту: где держать палец, чтобы лезвия ушли на off. */
-const unmagnet = (off, pull = 1) => { let a = 0, b = 0.05; const m = Math.abs(off); for (let i = 0; i < 12; i++) { const c = (a + b) / 2; if (magnet(c, pull) < m) a = c; else b = c; } return Math.sign(off) * a; };
-/** Насколько можно отпустить палец вперёд, чтобы прямая к нему срезала изгиб не больше чем на 2 мм. */
-const reachFor = (C, a, max) => { let d = 0.006; while (d < max && Math.abs(chord(C, a, Math.min(C.L, a + d + 0.004))) < 0.002) d += 0.003; return d; };
 /** Боты: 'none' — ни касания; 'novice' — палец гуляет, срезает углы, отвлекается; 'good' — уверенная рука. Возвращает ввод для cutStep / sewStep. */
 export function handsBot(kind, st, dt) {
-  const cut = !!st.C, B = st._bot || (st._bot = { r: mulberry32((st.seed || 1) * 7919 + (kind === 'good' ? 17 : 3)), t: 0, w1: 0, w2: 0, rest: 0, next: 0.9, u: 0, e: 0, k: 0, out: { down: false, hold: false, x: 0, y: 0, steer: 0 } }), o = B.out;
+  const cut = !!st.C, B = st._bot || (st._bot = { r: mulberry32((st.seed || 1) * 7919 + (kind === 'good' ? 17 : 3)), t: 0, w1: 0, w2: 0, rest: 0, next: 0.9, u: 0, e: 0, k: 0, slip: 0.6, gone: 0, far: 0, out: { down: false, hold: false, x: 0, y: 0, steer: 0 } }), o = B.out;
   if (kind === 'none') { o.down = o.hold = false; o.steer = 0; return o; }
   const good = kind === 'good', H = (BOT[kind] || BOT.novice)[cut ? 'cut' : 'sew']; B.t += dt;
   // плавный шум руки: два слоя — медленный увод и мелкая дрожь
   const n = (B.r() * 2 - 1), m = (B.r() * 2 - 1), sq = Math.sqrt(Math.max(dt, 1e-4)); B.w1 += -B.w1 * 1.5 * dt + n * 1.75 * sq; B.w2 += -B.w2 * 7 * dt + m * 3.7 * sq;
   if (!good) { B.next -= dt; if (B.rest > 0) B.rest -= dt; else if (B.next <= 0) { B.rest = 0.18 + B.r() * 0.3; B.next = 1.6 + B.r() * 2.4; } } else B.rest = 0;
   if (cut) {
-    const C = st.C, F = st.F, lead = good && F.drag ? reachFor(C, st.a, H.lead * 0.8) : H.lead; B.u = clamp(B.u + H.speed * (good && F.slip ? 0.64 : good && F.jolt ? (st.studs[st.stud]?.lit ? 0.42 : 0.92) : 1) * dt, st.a, Math.min(C.L, st.a + lead));
-    // новичок целится прямо в точку впереди и срезает изгибы, мастер ведёт по самой линии
-    const u = Math.min(C.L, B.u + 0.004), i = segAt(C, u); if (good && !F.jolt && !F.sway) { const e = clamp(st.own + (st.own - B.k) / Math.max(dt, 1e-3) * 0.08, -0.006, 0.006); B.k = st.own; B.e = damp(B.e, e, 22, dt); } // мастер чувствует, куда тянет ткань, и держит палец навстречу — с опережением; шифон не ловит, а ведёт палец за линией
-    const lat = (B.w1 * 0.8 + B.w2 * 0.35) * H.amp - clamp(C.k[i] * H.clip, -0.014, 0.014) + (good ? st.wave - unmagnet(B.e, F.pull) : 0);
+    const C = st.C; B.u = clamp(B.u + H.speed * dt, st.a, Math.min(C.L, st.a + H.lead));
+    // мастер ведёт по самой линии, новичок ходит у края дорожки
+    const u = Math.min(C.L, B.u + 0.004), i = segAt(C, u), side = Math.tanh(B.w1 * H.wide);
+    if (H.far && (B.slip -= dt) < 0) { B.gone = B.gone ? 0 : side < 0 ? -1 : 1; const [a, b] = B.gone ? H.last : H.every; B.slip = lerp(a, b, B.r()); } B.far = damp(B.far, B.gone, 9, dt); // то и дело теряет дорожку и возвращается
+    const lat = (side + B.w2 * 0.2) * H.amp + B.far * H.far;
     o.x = at(C, C.x, u) + C.nx[i] * lat; o.y = at(C, C.y, u) + C.ny[i] * lat; o.down = B.rest <= 0;
   } else {
     const F = st.F; B.e = damp(B.e, st.off, H.lag, dt); B.k = damp(B.k, curvAt(st, st.a + H.ahead), H.lag, dt);
