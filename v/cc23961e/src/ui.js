@@ -1029,10 +1029,10 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     const A = H.at?.[w.host || loose ? '' : put ? adv.later : here(w.id) ? N.id : stateOf(w.id, 0)[1]]; if (!A) return T(H); if (!A.lo) return z && N.id === 'decor' && adv?.now.length ? moreOf(T(A), adv.now) : T(A);
     const side = adv?.side || (w.at == null ? '' : w.at < z[0] ? 'lo' : w.at > z[1] ? 'hi' : ''); return side ? N.id === 'decor' && adv?.now.length ? moreOf(T(A[side]), adv.now) : T(A[side]) : T(A.lo) + '\n' + T(A.hi);
   }
-  /** На отделке зовём по именам то, что сейчас и правда поможет, — сперва ещё не взятое. Платье уже с отделкой — «ещё нежнее»: видно, что начал верно. */
+  /** На отделке зовём по именам то, что сейчас и правда поможет, — сперва ещё не взятое. Одно слово дважды («розы, кружево, роза») не говорим. Платье уже с отделкой — «ещё нежнее»: видно, что начал верно. */
   function moreOf(s, now) {
     const d = ui.worn?.()?.dress, used = new Set([...(d?.trims || []), ...(d?.decor || [])].map((x) => x.kind)), names = [...now].sort((a, b) => used.has(a) - used.has(b)).map((id) => T(CAUSE[id])), head = s.split(':')[0];
-    return (used.size ? T({ ru: 'Ещё ', en: 'Even ' }) + head[0].toLowerCase() + head.slice(1) : head) + ': ' + [...new Set(names)].slice(0, 3).join(', ');
+    return (used.size ? T({ ru: 'Ещё ', en: 'Even ' }) + head[0].toLowerCase() + head.slice(1) : head) + ': ' + names.filter((n, i) => names.findIndex((m) => m.slice(0, 3) === n.slice(0, 3)) === i).slice(0, 3).join(', ');
   }
   function toggle(id) { snd('tap'); buzz('tick'); if (ticket?.id === id) ticket.close(); else tag(id); }
   function tag(id, { nudge = false } = {}) {

@@ -394,7 +394,7 @@ export function* makeMirror(M, shot, h) {
 }
 
 /** Переделали хуже прежнего — остаётся прежнее, и об этом говорит слово. wait — через сколько после него выходит окно итога, с: фразу успевают прочесть, а исход в окне её сменяет. */
-export const KEPT = { wait: 1.5, text: { ru: 'Было лучше — оставили', en: 'Better before — we kept it' } };
+export const KEPT = { wait: 1.5, text: { ru: 'Было лучше — оставили', en: 'Kept your better one' } };
 export function kept(ctx, kind) { ctx.ui?.toast?.(KEPT.text); ctx.audio?.play('whoosh', { gain: .6, rate: .9 }); ctx.audio?.play('pop', { gain: .6, rate: .85 }); ctx.haptic?.('tick'); log('event', 'redo.kept', kind); }
 
 /** Итог шага: слово и след руки на экране (окно — ui.verdict, качество — core.handsGrade). Отвечает 'next' или 'redo'. Нет оценки или окна — честно идём дальше.

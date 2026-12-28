@@ -61,7 +61,7 @@ export const HEADLINES = {
   'lanterns:yuna': {
     top:  [{ ru: 'Озеро подало жалобу', en: 'Lake Files a Complaint' }, { ru: '«Этот синий был занят», — пишет оно.', en: '“That blue was taken,” it writes.' }],
     fine: [{ ru: 'Шептались до последнего фонаря', en: 'Whispers Until the Last Lantern' }, { ru: 'Юна записала шёпот нотами. Вышел вальс.', en: 'Yuna wrote the whispers down. They made a waltz.' }],
-    odd:  [{ ru: 'Фонари погасили пораньше', en: 'Lanterns Put Out Early' }, { ru: 'Юна говорит, так даже лучше: слышно озеро.', en: 'Yuna says it is better so: you can hear the lake.' }],
+    odd:  [{ ru: 'Фонари погасили пораньше', en: 'Lanterns Put Out Early' }, { ru: 'Юна говорит, так даже лучше: слышно озеро.', en: 'Yuna says it’s better this way: you can hear the lake.' }],
   },
   snow: {
     top:  [{ ru: 'Первый снег сыграл соло', en: 'First Snow Plays a Solo' }, { ru: 'Юна вышла одна. Вышла — и не убежала.', en: 'Yuna stepped out alone. And did not run.' }],
@@ -184,7 +184,7 @@ export const TURN_HEADS = {
   last: {
     top:  [{ ru: 'Последний шёлк вышел на поклон', en: 'The Last of the Silk Takes a Bow' }, { ru: 'От отреза осталась одна нитка. Её берегут.', en: 'One thread is left. She keeps it in a box.' }],
     fine: [{ ru: 'Шёлка хватило на овацию', en: 'Enough Silk for an Ovation' }, { ru: 'А вот на бант его уже не осталось.', en: 'There was none left for a bow, though.' }],
-    odd:  [{ ru: 'Ткань кончилась раньше вечера', en: 'Cloth Runs Out Before the Evening' }, { ru: '{name} довольна: ничего лишнего.', en: '{name} is pleased: nothing extra.' }],
+    odd:  [{ ru: 'Ткань кончилась раньше вечера', en: 'Cloth Runs Out Before the Evening' }, { ru: '{name} довольна: ничего лишнего.', en: '{name} is pleased: nothing wasted.' }],
   },
 };
 
