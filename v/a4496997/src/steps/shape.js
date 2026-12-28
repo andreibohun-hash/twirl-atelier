@@ -24,6 +24,7 @@ export const SHAPE = {
   short: 0.7, spent: 1.5, // «один отрез»: силуэту не хватило ткани — столько дрожит край, с · отпустили, а ткань вся в деле, — через столько она это заметит, с
   train: { yaw: 1.0, k: 3, hold: 2.3 }, // подол дотянули до шлейфа, а спереди его не видно: она поворачивается и показывает — на сколько, рад; как быстро, 1/с; через сколько снова лицом, с
   chase: 1.5, slack: .0015, // вырез у каждой формы свой: доводим его до пальца по самой точке — доля промаха за кадр; м — ближе не трогаем
+  near: 0.07, past: 0.012, glide: 0.26, // отпустили, не доведя до пожелания столько хода, — ткань доходит сама · на столько за порог · за столько, с
 };
 /** Камера подаётся к тому, что тянут. Высоту наезда считает lean(): схваченная точка остаётся на экране там же, под пальцем. */
 const BASE = { y: .09, zoom: 1.03 };                  // лотка здесь нет — фигура стоит чуть ниже и крупнее, чем «в рост»
@@ -141,6 +142,16 @@ export function createShape(ctx) {
     if (yard.spent) timers.after(SHAPE.spent, () => { if (yard.spent) talk.say('saved', () => yard.spent); });
     if (order.old && from - ctx.garment.dress.shape.len > SHAPE.shed && ctx.garment.shed) { ctx.garment.shed(from); ctx.audio?.play('snip', { gain: .7 }); timers.after(.4, () => ctx.audio?.play('fall', { gain: .6 })); log('event', 'shed', from.toFixed(2)); } from = ctx.garment.dress.shape.len;
   }
+  /** Отпустили чуть не доведя до того, что просят: форма, до которой ткань дойдёт сама. null — далеко, уже исполнено или не хватает отреза. */
+  function almost(id) {
+    const d = ctx.garment.dress, s = d.shape; for (const w of order.wishes) {
+      const cut = HOW[w]?.handle === id && ctx.core.CFG.cuts[w]; if (!cut || joy.done(order, w)) continue; const [key, full, half] = cut, way = Math.sign(full - half), gap = (full - s[key]) * way; if (gap <= 0 || gap > SHAPE.near) continue;
+      const want = { ...s, [key]: clamp(full + way * SHAPE.past) }, to = yard.on ? yard.fit({ ...s }, want).shape : want; if ((to[key] - full) * way >= 0) return to;
+    }
+    return null;
+  }
+  /** Точку отпустили, форма встала: что исполнено, то её радует. */
+  function settle(id) { joy.check(order, '', id); if (id === 'hem') showOff(); rested(); learnt(); counsel.weigh(); }
   // ── уроки ──
   /** Точка id — от того, что сейчас, к to: рука ведёт её ровно так, как повёл бы палец, и ткань идёт следом. */
   function grip({ id, bit, wish, to }) {
@@ -194,12 +205,12 @@ export function createShape(ctx) {
       const r = pull(hold.id, dx, dy); if (r?.x || r?.y) { const along = W.dot(R); held.addScaledVector(R, -along * r.x).addScaledVector(W.addScaledVector(R, -along), -r.y); }       // отрез кончился: держим точку там, где она встала, — вернётся палец, и она пойдёт с того же места
       if (chip) { chip = null; chips(); }
       if (r?.snap) { ctx.audio?.play('pin', { gain: .6 }); ctx.haptic?.('tick'); st.fx.ring(hold.pos, { r: .045 }); log('event', 'snap', hold.id + '=' + r.snap); }
-    } else if (hold) { const { id } = hold; hold = null; yard.stop(false); ctx.heroine.look(null); if (lost) joy.rest(.4); else { joy.check(order, '', id); if (id === 'hem') showOff(); rested(); learnt(); counsel.weigh(); } timers.after(SHAPE.linger, () => { if (!hold) ctx.stage.rig.shot('full', { dur: SHAPE.back, ...BASE }); }); } else { turn.up(now, lost); turned = now; }      // касание отняла система: силуэт стоит, где был, лишнее не режем и не празднуем
+    } else if (hold) { const { id } = hold; hold = null; yard.stop(false); ctx.heroine.look(null); const to = lost ? null : almost(id); if (lost) joy.rest(.4); else if (to) { pour(to, SHAPE.glide); flow.by = id; ctx.audio?.play('pin', { gain: .6 }); ctx.haptic?.('tick'); log('event', 'almost', id); } else settle(id); timers.after(SHAPE.linger, () => { if (!hold) ctx.stage.rig.shot('full', { dur: SHAPE.back, ...BASE }); }); } else { turn.up(now, lost); turned = now; }      // касание отняла система: силуэт стоит, где был, лишнее не режем и не празднуем
   }
   function update(dt, now) {
     clock = now; trail.clear(); if (t0 < 0) t0 = now; timers.update(now); talk.update(now); joy.update(now); guard.update(now); counsel.update(!!tagged); tutor.update(now); if (aim && now - aimAt > .2) { aimAt = now; aim.list = guide(aim.id); } if (!turn.on && turned && now - turned > (joy.guess ? SHAPE.eager : SHAPE.rest)) { turned = 0; modest(); turn.to(0, 2.2); } turn.update(dt); rustle.update(dt);
     if (flow) {
-      flow.t = Math.min(1, flow.t + dt / flow.dur); const e = ease.inOut3(flow.t), { a, b, q } = flow; for (const k in b) q[k] = WHOLE.has(k) ? (flow.t > .4 ? b[k] : a[k]) : lerp(a[k], b[k], e); ctx.garment.setShape(q); if (flow.t >= 1) { const { short } = flow; flow = null; joy.check(order, '', 'preset'); learnt(); counsel.weigh(); if (short && yard.stop(true)) { spent(); timers.after(SHAPE.short, () => { if (!hold) yard.stop(false); }); } rested(); }
+      flow.t = Math.min(1, flow.t + dt / flow.dur); const e = ease.inOut3(flow.t), { a, b, q } = flow; for (const k in b) q[k] = WHOLE.has(k) ? (flow.t > .4 ? b[k] : a[k]) : lerp(a[k], b[k], e); ctx.garment.setShape(q); if (flow.t >= 1) { const { short, by } = flow; flow = null; if (by) settle(by); else { joy.check(order, '', 'preset'); learnt(); counsel.weigh(); if (short && yard.stop(true)) { spent(); timers.after(SHAPE.short, () => { if (!hold) yard.stop(false); }); } rested(); } }
     } else if (hold && now - peek > (joy.guess ? 0 : SHAPE.peek)) { peek = now; joy.check(order, 'held', hold.id); }
     const hs = ctx.garment.handles(); if (led && hold) { const e = held.y - hs.find((q) => q.id === 'neck').pos.y; if (Math.abs(e) > SHAPE.slack) pull('neck', 0, -e / span() * SHAPE.chase); }
     yard.update(dt, !!hold || !!flow || !!ghost); if (hold && yard.stuck) { tug.of = hold; spring(tug, D.copy(aimed).sub(hold.pos), dt); } else if (tug.of) spring(tug, null, dt);

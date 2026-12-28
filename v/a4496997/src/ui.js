@@ -137,7 +137,7 @@ const TEXT = {
   until:    { ru: 'До показа\n{1} платья',     en: '{1} dresses\ntill the show' },
   until5:   { ru: 'До показа\n{1} платьев',    en: '{1} dresses\ntill the show' },
   gala1:    { ru: 'Показ',                    en: 'The show' },
-  afford:   { ru: 'Можно купить!',            en: 'You can buy it!' },
+  afford:   { ru: 'Хватает монет!\nЖдёт {1}',   en: 'You can afford it!\nIt’s {1}' },
   inFabric: { ru: 'среди тканей',             en: 'among the fabrics' },
   inDecor:  { ru: 'среди отделки',            en: 'among the trims' },
   forShow:  { ru: 'Подойдёт для показа',      en: 'Good for the show' },
@@ -842,7 +842,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   const faces = new Map();
   /** Портрет держим раскодированным: на экране сразу лицо, буква — только если файла нет. */
   const faceOf = (id) => { let i = faces.get(id); if (!i) { faces.set(id, i = new Image()); i.decoding = 'sync'; i.draggable = false; i.src = art('heroines/' + id + '/portrait.webp'); i.decode().catch(() => faces.delete(id)); } return i; };
-  const portrait = (id, cls = '') => { const c = byId(CLIENTS, id), e = h('div', 'cameo ' + cls, `<b>${T(c?.name).slice(0, 1)}</b>`), i = e.im = faceOf(id).cloneNode(), put = () => e.append(i); i.alt = T(c?.name); if (i.complete && i.naturalWidth) put(); else i.onload = put; return e; };
+  const portrait = (id, cls = '') => { const c = byId(CLIENTS, id), e = h('div', 'cameo ' + cls, `<b>${T(c?.name).slice(0, 1)}</b>`), i = e.im = faceOf(id).cloneNode(), put = () => e.append(i); i.alt = T(c?.name); if (faceOf(id).naturalWidth) put(); else i.onload = put; return e; };
   /** Картинки внутри e раскодированы — или прошло UI.late мс: дольше игрок не ждёт. */
   const drawn = (e) => Promise.race([Promise.all([...[...e.querySelectorAll('.cameo')].map((x) => x.im).filter(Boolean), ...e.querySelectorAll('img')].map((i) => i.decode().catch(() => {}))), wait(UI.late)]);
 
@@ -1029,10 +1029,10 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     const A = H.at?.[w.host || loose ? '' : put ? adv.later : here(w.id) ? N.id : stateOf(w.id, 0)[1]]; if (!A) return T(H); if (!A.lo) return z && N.id === 'decor' && adv?.now.length ? moreOf(T(A), adv.now) : T(A);
     const side = adv?.side || (w.at == null ? '' : w.at < z[0] ? 'lo' : w.at > z[1] ? 'hi' : ''); return side ? N.id === 'decor' && adv?.now.length ? moreOf(T(A[side]), adv.now) : T(A[side]) : T(A.lo) + '\n' + T(A.hi);
   }
-  /** На отделке зовём по именам то, что сейчас и правда поможет, — сперва ещё не взятое. Платье уже с отделкой — «ещё нежнее»: видно, что начал верно. */
+  /** На отделке зовём по именам то, что сейчас и правда поможет, — сперва ещё не взятое. Одно слово дважды («розы, кружево, роза») не говорим. Платье уже с отделкой — «ещё нежнее»: видно, что начал верно. */
   function moreOf(s, now) {
     const d = ui.worn?.()?.dress, used = new Set([...(d?.trims || []), ...(d?.decor || [])].map((x) => x.kind)), names = [...now].sort((a, b) => used.has(a) - used.has(b)).map((id) => T(CAUSE[id])), head = s.split(':')[0];
-    return (used.size ? T({ ru: 'Ещё ', en: 'Even ' }) + head[0].toLowerCase() + head.slice(1) : head) + ': ' + [...new Set(names)].slice(0, 3).join(', ');
+    return (used.size ? T({ ru: 'Ещё ', en: 'Even ' }) + head[0].toLowerCase() + head.slice(1) : head) + ': ' + names.filter((n, i) => names.findIndex((m) => m.slice(0, 3) === n.slice(0, 3)) === i).slice(0, 3).join(', ');
   }
   function toggle(id) { snd('tap'); buzz('tick'); if (ticket?.id === id) ticket.close(); else tag(id); }
   function tag(id, { nudge = false } = {}) {
@@ -1296,7 +1296,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   function chips(list, cb) {
     if (!list) { L.chips.hidden = true; root.classList.remove('has-chips'); chipList = []; chipEls = new Map(); return; } const same = chipList.length === list.length && chipList.every((x, i) => x.id === list[i].id && sameIcon(x.icon, list[i].icon)), fresh = L.chips.hidden; chipCb = cb; chipList = list.map((x) => ({ ...x })); L.chips.hidden = false; root.classList.add('has-chips'); L.chips.classList.toggle('cast', !!list[0]?.icon?.portrait);
     if (!same) { chipEls = new Map(); chipRow.replaceChildren(...list.map((c) => { const e = h('div', 'chip'); e.setAttribute('role', 'button'); e.dataset.id = c.id; e.append(face(c.icon)); if (c.label) e.setAttribute('aria-label', T(c.label)); chipEls.set(c.id, e); return e; })); fit(); chipPan.jump(null); }
-    list.forEach((c) => { const e = chipEls.get(c.id); e.classList.toggle('on', !!c.on); const q = +(c.done || 0); e.classList.toggle('done', q >= 1); e.classList.toggle('half', q > 0 && q < 1); if (c.icon?.portrait) e.setAttribute('aria-label', [T(c.label) || T(byId(CLIENTS, c.icon.portrait)?.name), q >= 1 ? '✓' : q ? '½' : ''].join(' ').trim()); }); if (fresh || !same) { const late = !tray && L.tray.getAnimations?.().length ? 210 : 0; [...chipRow.children].forEach((e, i) => anim(e, late ? [{ transform: 'scale(.55)', opacity: 0 }, { opacity: 1, offset: .3 }, { transform: 'none', opacity: 1 }] : [{ transform: 'scale(.55)' }, { transform: 'none' }], 340, { delay: late + i * 24, easing: EASE.back })); } beckon();   // всплывают на месте: въезд снизу обрезался бы краем ряда; лоток ещё уезжает — после него, а не поверх рулонов
+    list.forEach((c) => { const e = chipEls.get(c.id); e.classList.toggle('on', !!c.on); const q = +(c.done || 0); e.classList.toggle('done', q >= 1); e.classList.toggle('almost', q > 0 && q < 1); if (c.icon?.portrait) e.setAttribute('aria-label', [T(c.label) || T(byId(CLIENTS, c.icon.portrait)?.name), q >= 1 ? '✓' : q ? '½' : ''].join(' ').trim()); }); if (fresh || !same) { const late = !tray && L.tray.getAnimations?.().length ? 210 : 0; [...chipRow.children].forEach((e, i) => anim(e, late ? [{ transform: 'scale(.55)', opacity: 0 }, { opacity: 1, offset: .3 }, { transform: 'none', opacity: 1 }] : [{ transform: 'scale(.55)' }, { transform: 'none' }], 340, { delay: late + i * 24, easing: EASE.back })); } beckon();   // всплывают на месте: въезд снизу обрезался бы краем ряда; лоток ещё уезжает — после него, а не поверх рулонов
   }
   let nextState = null, nextBtn = null;
   function next(o) {
@@ -1310,7 +1310,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   /** Объявление выхода — в тёмной полосе под сценой: портрет, медаль и слово, та же пара, что на шнуре снимков и в приглашении. Следующее сменяет прежнее, null — убрать. */
   function bill(x) {
     const was = billed; billed = null; if (was) { was.off = true; const a = was.hid ? null : anim(was.el, [{ opacity: 1 }, { opacity: 0 }], 170, { easing: 'linear', fill: 'forwards' }); if (a) a.onfinish = a.oncancel = () => was.el.remove(); else was.el.remove(); }
-    if (!x) return null; const m = medal(x.wish, 0), pair = box('goal-pair', portrait(x.client), m), word = text('span', '', T(WISHES[x.wish])), el = box('bill', pair, word), me = { el, medal: m, off: false, hid: false };
+    if (!x) return null; const m = medal(x.wish, 0), pair = box('goal-pair', portrait(x.client), m), say = twoLines(T(WISHES[x.wish])), word = text('span', say.includes('\n') ? 'duo' : '', say), el = box('bill', pair, word), me = { el, medal: m, off: false, hid: false };
     el.setAttribute('role', 'status'); el.setAttribute('aria-label', [T(byId(CLIENTS, x.client)?.name), T(WISHES[x.wish])].join('. ')); L.bill.append(el); billed = me;
     anim(pair, [{ transform: 'translateY(34px) scale(.7)', opacity: 0 }, { transform: 'none', opacity: 1 }], 420, { easing: EASE.back }); anim(word, [{ transform: 'translateX(-22px)', opacity: 0 }, { transform: 'none', opacity: 1 }], 380, { delay: 150 });
     /** Уступить место затвору и вернуться. */
@@ -1322,7 +1322,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   // ───────────────────────────── показ: приз ─────────────────────────────
   let cup = null;
   /** Приз показа под катушкой: вещь и столько пустых сердец, сколько она стоит. Набрались — вещь твоя. null — убрать.
-   *  → { el, set(сколько сердец, loud) → приз взят этим разом, next() — куда лететь сердцу, show(видно) } */
+   *  → { el, set(сколько сердец, loud) → приз взят этим разом, next() — куда лететь сердцу, show(видно) }. Без loud сердца — прикидка из примерочной: приз ещё не твой, галочки нет. */
   function prize(aim) {
     if (cup) { const { el } = cup; cup = null; const a = anim(el, [{ transform: 'none', opacity: 1 }, { transform: 'translateX(40px)', opacity: 0 }], 220, { easing: EASE.in, fill: 'forwards' }); if (a) a.onfinish = a.oncancel = () => el.remove(); else el.remove(); }
     if (!aim) return null; const list = Array.from({ length: aim.hearts }, () => heart()), g = gift(aim.id), el = box('cup', g, box('cup-hearts', ...list)); let got = 0; el.setAttribute('role', 'status'); g.append(h('i', 'cup-ok', svg('check')));
@@ -1331,7 +1331,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
       el, next: () => list[Math.min(list.length - 1, Math.floor(got))], show(on) { el.classList.toggle('off', !on); },
       set(v, loud = false) {
         const was = got; got = v; name(); list.forEach((x, i) => { const k = clamp(v - i), up = k > clamp(was - i); x.set(k); if (up) anim(x, [{ transform: 'scale(1)' }, { transform: 'scale(1.5)' }, { transform: 'none' }], loud ? 460 : 260, { easing: EASE.back }); });
-        const won = v >= aim.hearts, now = won && !el.classList.contains('won'); el.classList.toggle('won', won); if (!now) return false; anim(g, [{ transform: 'none' }, { transform: `scale(${loud ? 1.42 : 1.16}) rotate(-7deg)` }, { transform: 'scale(.95) rotate(3deg)' }, { transform: 'none' }], loud ? 720 : 340, { easing: 'ease-out' });
+        const full = v >= aim.hearts, now = full && (loud ? !el.classList.contains('won') : was < aim.hearts); el.classList.toggle('won', full && loud); if (!now) return false; anim(g, [{ transform: 'none' }, { transform: `scale(${loud ? 1.42 : 1.16}) rotate(-7deg)` }, { transform: 'scale(.95) rotate(3deg)' }, { transform: 'none' }], loud ? 720 : 340, { easing: 'ease-out' });
         if (loud) { snd('unlock'); buzz('big'); toast(TEXT.yours); } return loud;
       },
     });
@@ -1343,10 +1343,10 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   function rush() { const l = [...rushes]; for (const f of l) f(); return l.length > 0; }
   /** fn торопит то, что сейчас началось; ms — столько оно идёт само. → больше не торопить. */
   function quicken(fn, ms = 0) { rushes.add(fn); const off = () => rushes.delete(fn); if (ms) setTimeout(off, ms); return off; }
-  /** ▸▸ в углу: сцена идёт сама, касание где угодно её пропускает. Короткую не метим. */
+  /** ▸▸ в углу, на месте «дальше»: сцена идёт сама, касание где угодно её торопит. Кнопка на это время уходит, чтобы не лежать под знаком. Короткую сцену не метим. */
   function skip(on) {
-    clearTimeout(hopT); if (!on) { const e = hop; hop = null; if (e) { const a = anim(e, [{ opacity: 1 }, { opacity: 0 }], 140, { easing: 'linear', fill: 'forwards' }); if (a) a.onfinish = a.oncancel = () => e.remove(); else e.remove(); } return; }
-    if (!hop) hopT = setTimeout(() => { hop = h('i', 'hop', svg('skip')); L.next.append(hop); anim(hop, [{ opacity: 0, transform: 'translateX(-10px)' }, { opacity: 1, transform: 'none' }], 240); }, UI.hop);
+    clearTimeout(hopT); if (!on) { const e = hop; hop = null; root.classList.remove('hopping'); if (e) { const a = anim(e, [{ opacity: 1 }, { opacity: 0 }], 140, { easing: 'linear', fill: 'forwards' }); if (a) a.onfinish = a.oncancel = () => e.remove(); else e.remove(); } return; }
+    if (!hop) hopT = setTimeout(() => { hop = h('i', 'hop', svg('skip')); root.append(hop); root.classList.add('hopping'); anim(hop, [{ opacity: 0, transform: 'translateX(-10px)' }, { opacity: 1, transform: 'none' }], 240); }, UI.hop);
   }
 
   // ───────────────────────────── реплика, тост, рука-призрак ─────────────────────────────
@@ -1362,7 +1362,8 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   /** Сколько места у лица f, px: r, l — сбоку от головы, nr, nl — у шеи; off, neck — отступы от лица и от его середины; y — верх пузыря у шеи. */
   function beside(f) {
     const S = UI.say, off = f.w * S.hair + (S.gap + S.tail) * K, neck = f.w * S.neck, mid = f.x + f.w / 2, y = f.y + f.h * S.chin + S.tail * K, medals = root.classList.contains('has-wishes') ? 18 + 50 * K : S.edge, last = asks.length ? spot(asks[asks.length - 1].el) : null;
-    return { off, neck, y, r: W - S.edge - f.x - f.w - off, l: f.x - off - medals, nr: W - S.edge - mid - neck, nl: mid - neck - (last && y < last.y + last.h + 4 ? medals : S.edge) };
+    const jar = cup && !cup.el.classList.contains('off') ? spot(cup.el) : null, wall = jar && f.y < jar.y + jar.h && f.y + f.h > jar.y ? jar.x - 4 * K : W - S.edge;      // приз у края: реплика кончается перед ним
+    return { off, neck, y, r: wall - f.x - f.w - off, l: f.x - off - medals, nr: (jar && y < jar.y + jar.h ? jar.x - 4 * K : W - S.edge) - mid - neck, nl: mid - neck - (last && y < last.y + last.h + 4 ? medals : S.edge) };
   }
   /** Куда встать пузырю t при лице f. */
   function seat(t, f) {
@@ -1372,8 +1373,9 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   /** Пузырь у лица f: место, где реплика ложится в меньшее число строк; поровну — ближе к губам, сбоку. host — куда его положить, нет — в слой реплик; pic — что нарисовано над словами. */
   function near(s, f, { host = null, pic = null } = {}) {
     const S = UI.say, say = text('p', '', T(s)), tail = h('i', 'tail', '<svg viewBox="0 0 14 18"><path class="f" d="M14 2C10 6 5 10 0 15C6 15.4 11 14.6 14 13Z"/><path d="M12.8 3.2C9 7 4.5 10.8 0 15C5 15.3 9.6 14.8 12.8 13.6"/></svg>'), pop = box('balloon', pic, say, tail), el = box('says', pop);
-    if (!host) { L.bubble.className = 'l-bubble near'; L.bubble.hidden = false; } (host || L.bubble).replaceChildren(el); say.style.whiteSpace = 'nowrap'; const all = say.offsetWidth, flat = say.offsetHeight, line = parseFloat(getComputedStyle(say).lineHeight); say.style.whiteSpace = ''; say.style.width = 'min-content'; const word = say.offsetWidth; say.style.width = '';
-    const m = beside(f), big = f.h > S.big * K, rows = (at) => { if (m[at] < word) return 99 - m[at] / 1e3; say.style.maxWidth = m[at] + 'px'; return 1 + Math.round((say.offsetHeight - flat) / line); }, side = [['r', 0], ['l', .5], ['nr', big ? .8 : 1.8], ['nl', big ? .9 : 1.9]].map(([at, fine]) => [at, rows(at) + fine]).sort((a, b) => a[1] - b[1])[0][0];
+    if (!host) { L.bubble.className = 'l-bubble near'; L.bubble.hidden = false; } (host || L.bubble).replaceChildren(el); let all = 0, flat = 0, word = 0; const m = beside(f), size = () => { say.style.whiteSpace = 'nowrap'; all = say.offsetWidth; flat = say.offsetHeight; say.style.whiteSpace = ''; say.style.width = 'min-content'; word = say.offsetWidth; say.style.width = ''; }; size();
+    if (word > Math.max(m.r, m.l, m.nr, m.nl)) { say.textContent = say.textContent.replace(/\u00a0/g, ' '); size(); }      // склеенные слова не помещаются ни с одной стороны — рвём и между ними
+    const line = parseFloat(getComputedStyle(say).lineHeight), big = f.h > S.big * K, rows = (at) => { if (m[at] < word) return 99 - m[at] / 1e3; say.style.maxWidth = m[at] + 'px'; return 1 + Math.round((say.offsetHeight - flat) / line); }, side = [['r', 0], ['l', .5], ['nr', big ? .8 : 1.8], ['nl', big ? .9 : 1.9]].map(([at, fine]) => [at, rows(at) + fine]).sort((a, b) => a[1] - b[1])[0][0];
     say.style.maxWidth = Math.min(m[side], all > S.one * K ? all - 4 : all + 1) + 'px'; snug(say); pop.dataset.side = side; const t = { near: true, s, el, pop, tail, side, w: pop.offsetWidth, h: pop.offsetHeight, ty: NaN, roof: roof(), bad: 0 }, at = seat(t, f); Object.assign(t, { x: at.x, y: at.y }); hang(t, at.mouth); return t;
   }
   /** Поставить пузырь, хвостик — на высоту губ. */
@@ -1401,6 +1403,8 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     // полоска уходит вверх навстречу голове, которая возвращается в кадр, — коснулись, значит, её уже нет
     if (a && t && !t.near) { const meet = () => { if (over || talk) return; const f = ui.face?.(), r = t.el.getBoundingClientRect(), o = root.getBoundingClientRect(); if (f && crossed(f, { x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height })) end(); else requestAnimationFrame(meet); }; requestAnimationFrame(meet); }
   }
+  /** Место сменилось сразу, без перехода: что уходило с экрана — уже ушло. Иначе лоток и реплика ещё висят над чужим столом. */
+  function swept() { if (!tray) L.tray.getAnimations?.().forEach((a) => a.finish()); if (!talk && !L.bubble.hidden) { L.bubble.hidden = true; root.classList.remove('has-bubble'); makeRoom(); } }
   /** Реплика клиентки; null — замолчать. Голова сейчас уезжает из кадра под полоску — подождём, пока уедет. */
   function bubble(s, id) {
     said = s ? { s, id } : null; if (!s) { hush(); return; } if (ticket) return;                                                  // открыт ярлык — игрок сам его раскрыл; реплика подождёт
@@ -1531,7 +1535,8 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
       // первый заказ: медаль оживает, искра поднимается в сердечко над ней — и только потом следующая
       if (maiden) {
         const part = split([G.wish, G.cut?.q ?? 0, G.seam?.q ?? 0], H3), pour = (i) => { const v = part[i]; hs[i].set(v); over = i === 2; if (v < .01) return; owe(hs[i], part.slice(0, i + 1).reduce((a, x) => a + x, 0)); snd('heart', { n: i }); buzz('pop'); if (!rush) anim(hs[i], [{ transform: 'none' }, { transform: 'scale(1.3)' }, { transform: 'none' }], 420, { delay: C.fill * .5, easing: EASE.back }); };
-        due.forEach((m, i) => { const q = [G.wish, G.cut?.q ?? 0, G.seam?.q ?? 0][i]; seq.push([at0, () => { m.set(q); snd(['gem', 'snip', 'stitch'][i], { gain: [.8, .7, 1.1][i] }); if (rush || part[i] < .01) return pour(i); m.classList.add('at'); anim(m, [{ transform: 'none' }, { transform: 'scale(1.24)', offset: .4 }, { transform: 'none' }], C.tool, { easing: 'ease-out' }); setTimeout(() => { if (over) return; if (rush) pour(i); else spark(e, m, hs[i], part[i] * .5, 1.05, () => pour(i)); }, C.tool * .45); }]); at0 += C.due; });
+        due.forEach((m, i) => { const q = [G.wish, G.cut?.q ?? 0, G.seam?.q ?? 0][i];      // сердце над медалью полное — и она с галочкой, хотя до целого не хватило волоска
+          seq.push([at0, () => { m.set(part[i] > .999 ? 1 : q); snd(['gem', 'snip', 'stitch'][i], { gain: [.8, .7, 1.1][i] }); if (rush || part[i] < .01) return pour(i); m.classList.add('at'); anim(m, [{ transform: 'none' }, { transform: 'scale(1.24)', offset: .4 }, { transform: 'none' }], C.tool, { easing: 'ease-out' }); setTimeout(() => { if (over) return; if (rush) pour(i); else spark(e, m, hs[i], part[i] * .5, 1.05, () => pour(i)); }, C.tool * .45); }]); at0 += C.due; });
         at0 += C.fly;
       } else {
       ms.forEach((m, i) => { const g = got[i]?.got ?? 0; seq.push([at0, () => { m.set(g); if (g > 0) { snd('gem', { n: i * 2, gain: .5 + .3 * g }); if (!rush) anim(m, [{ transform: 'none' }, { transform: 'scale(1.2)' }, { transform: 'none' }], 380, { easing: EASE.back }); } give(m, UI.share.wish * g / ms.length); }]); at0 += C.step; });
@@ -1861,7 +1866,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     touch(e, () => { audio?.unlock(); if (gone) return; mail.nod(); snd('envelope', { gain: .5 }); show(.1); }, { again: true });
     pg.leave = () => { later.forEach(clearTimeout); if (ui.coach?.id === 'open') ui.coach.stop(); root.classList.remove('mailing'); }; pg.exit = () => stay(e); queueMicrotask(() => { if (pg.alive) show(F.wait); }); for (const x of ['ui/seal_broken.webp', 'plates/' + order.scene + '.webp']) new Image().src = art(x);
   }
-  /** Письмо открыто — стол лежит на месте, пока его не закроет занавес. */
+  /** Письмо открыто — стол лежит на месте, пока его не закроет занавес: закрыв, он его и убирает (curtain). Свои 0,7 с — запас, если занавеса нет: поторопили касанием — занавес открывается раньше. */
   const stay = (e) => anim(e, [{ transform: 'none' }, { transform: 'none', offset: .9 }, { transform: 'translateY(100%)' }], 700, { easing: 'linear', fill: 'forwards' });
   /** Недошитый заказ: конверт уже вскрыт, письмо на столе, рядом выглядывает начатое платье. «Продолжить» берёт письмо в руки — за ним и собирается мастерская. */
   function draftDesk(pg, { order, dress = null }, tools) {
@@ -1907,6 +1912,8 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   }
   /** Приглашение открывают там же, на столе: занавес потом закроет всё вместе. */
   function open1(mail, card, layer, after) { const env = mail.envs[0], host = box('unfold', card); layer.append(host); mail.aim?.hide(); snd('wax'); buzz('pop'); unwrap(env, host, card, mail.el.offsetLeft + env.offsetLeft, mail.el.offsetTop + env.offsetTop, layer, after); }
+  /** Копия листка вместе с нарисованным: cloneNode холсты оставляет пустыми. */
+  function twin(e) { const c = e.cloneNode(true), src = e.querySelectorAll('canvas'); c.querySelectorAll('canvas').forEach((q, i) => { if (src[i].width && src[i].height) q.getContext('2d').drawImage(src[i], 0, 0); }); return c; }
   /** Конверт env на месте x, y: сургуч пополам, листок card выходит, конверт падает, листок ложится и раскрывается в два сгиба. */
   function unwrap(env, host, card, x, y, layer, later) {
     const jobs = [], after = (ms, f) => { const q = { ms, run() { if (!q.done) { q.done = true; f(); } } }; jobs.push(q); later(ms, q.run); };      // коснулись — письмо уже раскрыто: движения на местах, дела сделаны по порядку
@@ -1918,7 +1925,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     env.querySelectorAll('.env-wax>i').forEach((c, n) => { const [cx, cy, turn, size] = CRUMBS[n], at = (t) => `translate(${(cx * t * K).toFixed(1)}px,${((cy * t + 34 * t * t) * K).toFixed(1)}px) rotate(${(turn * t).toFixed(0)}deg) scale(${size})`; anim(c, [0, .25, .5, .75, 1].map((t) => ({ transform: at(t) })), M.crumb, { easing: 'cubic-bezier(.2,.6,.5,1)', fill: 'forwards' }); });
     const Ct = card.offsetTop, Hc = card.offsetHeight, y1 = Math.round((card.querySelector('.cutting,.hand,.say').offsetTop) - 7 * K), y2 = Math.round((y1 + Hc) / 2), rest = env.style.transform, out = lag + M.pull + M.out, all = M.out + M.land;
     host.style.transformOrigin = `50% ${Ct + y1 / 2}px`; host.style.perspective = '1000px'; host.style.perspectiveOrigin = `50% ${Ct + y1}px`; card.style.clipPath = `inset(-40px -40px ${Hc - y1}px -40px)`;
-    const part = (a, b) => { const f = box('lt-flap'), c = card.cloneNode(true); c.style.clipPath = `inset(${a}px -40px ${b < Hc ? Hc - b : -40}px -40px)`; c.append(h('i', 'gz-dusk')); press(c.querySelector('.btn.main'), () => card.go(), { sound: 'next', buzzName: 'pop' }); f.style.transformOrigin = `50% ${Ct + a}px`; f.append(c); return f; }, B = part(y1, y2), C = part(y2, Hc); B.append(C); host.prepend(B);
+    const part = (a, b) => { const f = box('lt-flap'), c = twin(card); c.style.clipPath = `inset(${a}px -40px ${b < Hc ? Hc - b : -40}px -40px)`; c.append(h('i', 'gz-dusk')); press(c.querySelector('.btn.main'), () => card.go(), { sound: 'next', buzzName: 'pop' }); f.style.transformOrigin = `50% ${Ct + a}px`; f.append(c); return f; }, B = part(y1, y2), C = part(y2, Hc); B.append(C); host.prepend(B);
     for (const x of [env, rear]) anim(x || h('i'), [{ transform: rest }, { transform: `translateY(${10 * K}px) ${rest}`, offset: .34, easing: 'cubic-bezier(.5,0,.9,.6)' }, { transform: `translateY(${H - y + (rear ? UI.first.h * K : 60)}px) rotate(5deg)` }], out - lag + M.drop, { delay: lag, fill: 'forwards', easing: 'linear' }); after(out, () => { host.style.zIndex = 1; }); after(out + M.drop, () => { env.remove(); rear?.remove(); });
     const from = `translateY(${(y + 16 * K - Ct).toFixed(1)}px) scale(${near})`; anim(host, [{ transform: from, easing: 'cubic-bezier(.3,.2,.3,1)' }, { transform: `translateY(${(y - M.lift * K - Ct).toFixed(1)}px) scale(${far}) rotate(-1.2deg)`, offset: M.out / all, easing: 'cubic-bezier(.5,0,.25,1)' }, { transform: 'none' }], all, { delay: lag + M.pull, easing: 'linear', fill: 'both' });
     const t1 = out + 60, open = (f, t, ms) => { anim(f, [{ transform: 'rotateX(-97deg)', easing: 'cubic-bezier(.4,0,.6,1)' }, { transform: 'rotateX(6deg)', offset: .72, easing: 'ease-out' }, { transform: 'none' }], ms, { delay: t, easing: 'linear' }); anim(f.firstChild.lastChild, [{ opacity: .9 }, { opacity: 0, offset: .72 }, { opacity: 0 }], ms, { delay: t, easing: 'linear', fill: 'both' }); }; open(B, t1, M.bend / .72); open(C, t1 + M.bend2, M.bend / .72); after(t1 - 20, () => snd('letter'));
@@ -1950,11 +1957,11 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     const go = [anim(was, [{ transform: O(1, -2) }, { transform: O(1, -2), offset: b - .02, easing: 'ease-out' }, { transform: O(.985, -2.6), offset: b + .01, easing: EASE.io }, { transform: `rotate(${D.tilt[0]}deg)` }], all, { easing: 'linear' }), anim(now, [{ transform: N(1.12, 11, r.nh * 1.5 + 90) }, { transform: N(1.12, 11, r.nh * 1.5 + 90), offset: a, easing: 'cubic-bezier(.3,.1,.5,1)' }, { transform: N(1.03, .6, 0), offset: b, easing: EASE.io }, { transform: `rotate(${D.tilt[1]}deg)` }], all, { easing: 'linear' }),
       anim(sheen, [{ transform: 'translateX(-130%)' }, { transform: 'translateX(130%)' }], 620, { delay: D.hold + D.land + 60, easing: 'cubic-bezier(.4,0,.4,1)', fill: 'both' })]; setTimeout(() => sheen.remove(), all + 700); return go;
   }
-  /** На что копим: образец ближайшей покупки в кольце, рядом «накоплено / цена», а хватает — «Можно купить!». el — на снимок, at — куда летят монеты, fill — налить, set — другие числа, name и where — что это и где купить, nudge — качнуть моток. */
+  /** На что копим: образец ближайшей покупки в кольце, рядом «накоплено / цена», а хватает — «Хватает монет!» и где она ждёт. el — на снимок, at — куда летят монеты, fill — налить, set — другие числа, name и where — что это и где купить, nudge — качнуть моток. */
   function saving({ id, price }, coins, add) {
-    const ring = h('u', 'aim-ring', '<svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="20"/><circle class="lvl" cx="22" cy="22" r="20" pathLength="100"/></svg>'), num = text('b', 'num', ''), pot = box('aim-pot', ring, swatch(id)), el = h('button', 'aim'), lvl = ring.querySelector('.lvl'); let now = coins, cost = price;
-    const paint = (v) => { const k = clamp(v / cost), full = k >= 1; lvl.style.strokeDashoffset = (100 * (1 - k)).toFixed(1); num.textContent = full ? T(TEXT.afford) : v + '/' + cost; el.classList.toggle('done', full); el.setAttribute('aria-label', T(item(id)?.name) + ': ' + num.textContent); }; el.type = 'button'; el.append(pot, h('span', 'ico', COIN), num); paint(Math.max(0, coins - add));
-    return { el, at: pot, name: () => T(item(id)?.name), where: () => T(item(id)?.family ? TEXT.inFabric : TEXT.inDecor), nudge() { anim(pot, [{ transform: 'none' }, { transform: 'rotate(-13deg) scale(1.08)' }, { transform: 'rotate(9deg)' }, { transform: 'none' }], 420, { easing: 'ease-in-out' }); }, fill() { paint(now); anim(pot, [{ transform: 'none' }, { transform: 'scale(1.2)' }, { transform: 'none' }], 380, { easing: EASE.back }); }, set(d, c) { if (d && d.id !== id) { id = d.id; pot.lastChild.replaceWith(swatch(id)); } cost = d?.price || cost; now = c ?? now; } };
+    const ring = h('u', 'aim-ring', '<svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="20"/><circle class="lvl" cx="22" cy="22" r="20" pathLength="100"/></svg>'), num = text('b', 'num', ''), pot = box('aim-pot', ring, swatch(id)), el = h('button', 'aim'), where = () => T(item(id)?.family ? TEXT.inFabric : TEXT.inDecor), lvl = ring.querySelector('.lvl'); let now = coins, cost = price;
+    const paint = (v) => { const k = clamp(v / cost), full = k >= 1; lvl.style.strokeDashoffset = (100 * (1 - k)).toFixed(1); num.textContent = full ? T(TEXT.afford, where()) : v + '/' + cost; el.classList.toggle('done', full); el.setAttribute('aria-label', T(item(id)?.name) + ': ' + num.textContent); }; el.type = 'button'; el.append(pot, h('span', 'ico', COIN), num); paint(Math.max(0, coins - add));
+    return { el, at: pot, name: () => T(item(id)?.name), where, nudge() { anim(pot, [{ transform: 'none' }, { transform: 'rotate(-13deg) scale(1.08)' }, { transform: 'rotate(9deg)' }, { transform: 'none' }], 420, { easing: 'ease-in-out' }); }, fill() { paint(now); anim(pot, [{ transform: 'none' }, { transform: 'scale(1.2)' }, { transform: 'none' }], 380, { easing: EASE.back }); }, set(d, c) { if (d && d.id !== id) { id = d.id; pot.lastChild.replaceWith(swatch(id)); } cost = d?.price || cost; now = c ?? now; } };
   }
   const picture = (src, ms = UI.pair.late) => { const i = new Image(); i.src = src; return Promise.race([i.decode().then(() => i, () => null), wait(ms).then(() => null)]); };
   /** Что уходит по «Сохранить»: лист с двумя снимками, её почерком — «было» и «стало». */
@@ -2023,12 +2030,12 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     if (!drape) { drape = ['l', 'r'].map((s) => { const e = h('div', 'half ' + s); e.style.backgroundImage = `url(${art('ui/curtain.webp')})`; return e; }); L.curtain.append(...drape); }
     drapeN++; L.curtain.hidden = false; log('fx.start', 'curtain'); snd('curtain'); let fast = 1, run = []; const slowly = quicken(() => { if (fast > 1) return; fast = UI.rush; run.forEach((x) => x.updatePlaybackRate?.(fast)); }), ms = still.matches ? 1 : UI.curtain, shutK = 'scaleX(1)', openK = 'scaleX(.02)';
     const go = (a, b, e) => (run = []) && Promise.all(drape.map((d) => { d.style.transform = b; const x = anim(d, [{ transform: a }, { transform: b === shutK ? 'scaleX(1.03)' : b, offset: b === shutK ? .82 : 1 }, { transform: b }], ms, { easing: e }); if (x) { run.push(x); if (fast > 1) x.updatePlaybackRate?.(fast); } return x ? Promise.race([x.finished.catch(() => {}), wait(ms + 120)]) : null; }));
-    try { await go(openK, shutK, EASE.io); const t = performance.now(); let out, gone = null; const slow = setTimeout(() => { if (!L.curtain.querySelector('.stitcher')) gone = stitcher(); }, UI.slow.at); try { out = await fn?.(); } finally { clearTimeout(slow); const left = UI.fallow - (performance.now() - t); if (left > 0) await wait(left); gone?.(); } snd('curtain', { gain: .8, rate: 1.06 }); await go(shutK, openK, EASE.io); setTimeout(ripen, UI.ahead); return out; } finally { slowly(); if (!--drapeN) L.curtain.hidden = true; log('fx.end', 'curtain'); }
+    try { await go(openK, shutK, EASE.io); L.pages.querySelectorAll('.page.out').forEach((e) => e.remove()); const t = performance.now(); let out, gone = null; const slow = setTimeout(() => { if (!L.curtain.querySelector('.stitcher')) gone = stitcher(); }, UI.slow.at); try { out = await fn?.(); } finally { clearTimeout(slow); const left = UI.fallow - (performance.now() - t); if (left > 0) await wait(left); gone?.(); } snd('curtain', { gain: .8, rate: 1.06 }); await go(shutK, openK, EASE.io); setTimeout(ripen, UI.ahead); return out; } finally { slowly(); if (!--drapeN) L.curtain.hidden = true; log('fx.end', 'curtain'); }
   }
 
   /** Золотая игла ушком в точке x, y, остриём по углу a. */
   function needle(g, x, y, a, k = 1) { g.save(); g.translate(x, y); g.rotate(a); g.scale(k, k); const m = g.createLinearGradient(0, -2.4, 0, 2.4); m.addColorStop(0, '#f6e2b2'); m.addColorStop(.5, '#c79b4b'); m.addColorStop(1, '#7d5a24'); g.fillStyle = m; g.setLineDash([]); g.beginPath(); g.moveTo(-1, 0); g.quadraticCurveTo(0, -2.3, 6, -2); g.lineTo(27, 0); g.lineTo(6, 2); g.quadraticCurveTo(0, 2.3, -1, 0); g.fill(); g.strokeStyle = '#fbf6ec'; g.lineWidth = 1.1; g.beginPath(); g.moveTo(1.8, 0); g.lineTo(5.4, 0); g.stroke(); g.restore(); }
-  const ui = { M, root, screen, hold, inset, get holding() { return !held ? false : held.tapped ? 'waiting' : 'reading'; }, meet: (order) => screen('meet', { order }), coach: null, learn: null, back, steps, part, wishes, tag, onTag: null, face: null, worn: null, refuse, point, prize, rush, skip, menu, coins, hearts, tray: setTray, peek: (id) => { const c = tray?.cells.get(id); if (c) pan.show(c); }, cloth, chips, next, bill, press, onPicture: null, onPrefs: null, verdict, bubble, toast, hint, curtain, ICONS, dressIcon, get covered() { return !!live?.flat; } };
+  const ui = { M, root, screen, hold, inset, get holding() { return !held ? false : held.tapped ? 'waiting' : 'reading'; }, meet: (order) => screen('meet', { order }), coach: null, learn: null, back, steps, part, wishes, tag, onTag: null, face: null, worn: null, refuse, point, prize, rush, skip, menu, coins, hearts, tray: setTray, peek: (id) => { const c = tray?.cells.get(id); if (c) pan.show(c); }, cloth, chips, next, swept, bill, press, onPicture: null, onPrefs: null, verdict, bubble, toast, hint, curtain, ICONS, dressIcon, get covered() { return !!live?.flat; } };
   if (save?.settings) { audio?.set?.({ sound: save.settings.sound !== false, music: save.settings.music !== false }); if (haptic) haptic.on = save.settings.haptic !== false; }
   try { for (const f of ['600 24px Cormorant', 'italic 500 24px Cormorant', '500 14px Manrope']) document.fonts.load(f, 'Аa'); setTimeout(() => { for (const id of ['Iris', 'Yuna', 'Amara']) document.fonts.load(`20px "Hand ${id}"`, 'Аa'); for (const x of ['envelope', 'seal', 'seal_broken']) new Image().src = art('ui/' + x + '.webp'); if (TURNS_ON) waxArt(); }, 2500); } catch { /* старый браузер */ }
   return ui;

@@ -248,8 +248,8 @@ export function createShow(ctx) {
     const h = ctx.heroine, r = run; if (!bowed && twirl.mode === 'rest') { bowed = 1; h.play('curtsy', { fade: .3 }).then(() => { if (r === run && phase === 'bow' && bowed === 1) { bowed = 2; h.play('idle'); } }); } else if (bowed === 1 && twirl.mode !== 'rest') { bowed = 2; h.play('idle', { fade: .2 }); }
   }
 
-  /** Что показать сейчас: у края — взмах по юбке, в финале — печать. */
-  function lesson() { if (phase === 'bow') return tSeal ? null : onSeal(ctx); return phase === 'edge' && !twirl.swipes && clock > tStop + GO.learn[0] * B ? { ...onSkirt(ctx, twirl), id: 'edge2' } : null; }
+  /** Что показать сейчас: у края — взмах по юбке, пока ему не научились: дальше она через GO.wait закружится сама, и рука только мелькнула бы. В финале — печать. */
+  function lesson() { if (phase === 'bow') return tSeal ? null : onSeal(ctx); return phase === 'edge' && !twirl.swipes && ctx.learn?.need?.('edge2') && clock > tStop + GO.learn[0] * B ? { ...onSkirt(ctx, twirl), id: 'edge2' } : null; }
   const tutor = createTutor(ctx, lesson);
 
   function pointer(type, x, y, now, lost) {
@@ -293,5 +293,5 @@ export function createShow(ctx) {
     run++; phase = 'off'; done = null; cup = press = null; tutor.stop(); soon = held = null; acts = []; timers.clear(); sparks.clear(true); ctx.ui.bill?.(bill = null); snap.clear(); twirl.stop(); twirl.onPeak = twirl.hunt = null; ctx.slow?.(1, 0); crowd?.stop(); crowd = null; dark.clear(); const { stage, ui, audio, heroine: h } = ctx; stage.spot?.(0); ui.next(null); audio?.hush?.('ovation', .8); audio?.hush?.('applause', .4);
     if (h) { h.look(null); h.group.position.set(0, 0, 0); h.group.rotation.set(0, 0, 0); }
   }
-  return { enter, pointer, update, auto, leave, twirl, snap, get phase() { return phase; }, /** Идёт само: в углу ▸▸. */ get scene() { return phase !== 'off' && phase !== 'edge' && !bot; }, /** Торопили, пока сцена ещё закрыта. */ hasten() { hasty = true; }, get beats() { return { k, now: clock, t1, tOn, tStop, tPose, tOut, lit }; } };
+  return { enter, pointer, update, auto, leave, twirl, snap, get phase() { return phase; }, /** Идёт само: в углу ▸▸. На поклоне он уступает место печати. */ get scene() { return phase !== 'off' && phase !== 'edge' && !(phase === 'bow' && !tSeal) && !bot; }, /** Торопили, пока сцена ещё закрыта. */ hasten() { hasty = true; }, get beats() { return { k, now: clock, t1, tOn, tStop, tPose, tOut, lit }; } };
 }
