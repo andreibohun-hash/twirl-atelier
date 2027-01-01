@@ -20,7 +20,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M12 5h8l-2 8 9 14H5l9-14z' fill='%23b8506c'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="v/cc23961e/src/ui.css">
+<link rel="stylesheet" href="v/51e0d387/src/ui.css">
 <style>
 /* Кадр: портрет, на широком экране — «телефон» по центру (PROTO-BASE §2). Всё оформление интерфейса — в src/ui.css. */
 html,body{margin:0;height:100%;background:#e6d8c8;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;
@@ -33,7 +33,7 @@ html,body{margin:0;height:100%;background:#e6d8c8;overflow:hidden;overscroll-beh
 #ui{position:absolute;inset:0;pointer-events:none}
 /* Картинка пропала или мастерская не открылась: лист поверх всего, игра под ним стоит (src/rescue.js) */
 #lost{position:absolute;inset:0;z-index:99;display:grid;place-content:center;justify-items:center;gap:14px;padding:36px;text-align:center;color:#2f1a35;touch-action:none;
-  background:linear-gradient(rgba(252,247,238,.72),rgba(252,247,238,.72)),#fcf7ee url(a/e8a95f0a/ui/paper.webp) center/320px;animation:lost .32s ease-out both}
+  background:linear-gradient(rgba(252,247,238,.72),rgba(252,247,238,.72)),#fcf7ee url(a/76346ee8/ui/paper.webp) center/320px;animation:lost .32s ease-out both}
 #lost[hidden]{display:none} #lost::before{content:"";position:absolute;inset:10px;border:1px solid rgba(176,141,79,.62);border-radius:22px;pointer-events:none}
 #lost svg{width:92px;height:92px;fill:none;stroke:#3b2140;stroke-width:2;stroke-linecap:round;animation:lost-turn 2.6s linear infinite} #lost.stuck svg{animation-play-state:paused}
 #lost h2{margin:8px 0 0;font:600 32px/1.05 "Cormorant",Georgia,serif} #lost p{margin:0;max-width:260px;font:500 15px/1.4 "Manrope",system-ui,sans-serif;color:#6d5870} #lost small{font:500 11px/1.4 "Manrope",system-ui,sans-serif;color:#a08f9c;max-width:280px;overflow-wrap:anywhere}
@@ -43,32 +43,32 @@ html,body{margin:0;height:100%;background:#e6d8c8;overflow:hidden;overscroll-beh
 @keyframes lost{from{transform:translateY(14px)}} @keyframes lost-turn{to{transform:rotate(360deg)}}
 </style>
 <script>window.__ready = false; /* true — когда игра нарисовала первый кадр: по этому флагу ждут съёмка и проверка ссылки */</script>
-<script data-assets="a/e8a95f0a/">
+<script data-assets="a/76346ee8/">
 /* Письмо на столе — первый экран игры: его картинки просим сразу, пока едут модули. Трёхмерный мир поедет, когда письмо уже лежит (src/main.js). */
 (function (A) {
   window.TWIRL_TABLE = ['plates/table.webp', 'ui/paper.webp', 'ui/envelope.webp', 'ui/seal.webp', 'heroines/iris/portrait.webp'].map(function (f) { var im = new Image(); im.src = new URL(A + f, document.baseURI).href; return im; });
 })(document.currentScript.dataset.assets);
 </script>
 <script type="importmap">{ "imports": { "three": "./n/2e9d42f1/three.module.min.js", "three/addons/": "./n/2e9d42f1/addons/" } }</script>
-<script>window.TWIRL_BUILD = "28.12 04:26 · cc2396"; window.TWIRL_WORLD = ["v/cc23961e/src/world.js","v/cc23961e/src/steps/fabric.js","n/2e9d42f1/three.module.min.js","n/2e9d42f1/three.core.min.js","v/cc23961e/src/steps/twirl.js","v/cc23961e/src/steps/turns.js","v/cc23961e/src/steps/shape.js","v/cc23961e/src/steps/cut.js","v/cc23961e/src/steps/offcut.js","v/cc23961e/src/steps/handkit.js","n/2e9d42f1/addons/loaders/GLTFLoader.js","n/2e9d42f1/addons/utils/BufferGeometryUtils.js","n/2e9d42f1/addons/utils/SkeletonUtils.js","v/cc23961e/src/steps/sew.js","v/cc23961e/src/steps/machine.js","v/cc23961e/src/steps/decor.js","v/cc23961e/src/steps/reveal.js","v/cc23961e/src/steps/snap.js","v/cc23961e/src/stage.js","v/cc23961e/src/fx.js","v/cc23961e/src/shaders/set.js","v/cc23961e/src/shaders/places.js","v/cc23961e/src/shaders/env.js","v/cc23961e/src/shaders/post.js","v/cc23961e/src/shaders/thin.js","v/cc23961e/src/shaders/glass.js","v/cc23961e/src/shaders/prove.js","v/cc23961e/src/shaders/turn.js","v/cc23961e/src/shaders/driver.js","v/cc23961e/src/shaders/safe.js","v/cc23961e/src/shaders/fabric.js","v/cc23961e/src/shaders/rungs.js","v/cc23961e/src/shaders/ledger.js","v/cc23961e/src/materials.js","v/cc23961e/src/shaders/worn.js","v/cc23961e/src/shaders/accent.js","v/cc23961e/src/shaders/swatch.js","v/cc23961e/src/shaders/bolt.js","v/cc23961e/src/heroine.js","v/cc23961e/src/garment.js","v/cc23961e/src/garment-body.js","v/cc23961e/src/cloth.js","v/cc23961e/src/garment-surface.js","v/cc23961e/src/surface-simd.js","v/cc23961e/src/simd.js","v/cc23961e/src/cloth-simd.js","v/cc23961e/src/garment-skirt.js","v/cc23961e/src/garment-tier.js","v/cc23961e/src/garment-stitch.js","v/cc23961e/src/garment-pipe.js","v/cc23961e/src/garment-bodice.js","v/cc23961e/src/garment-trim.js","v/cc23961e/src/garment-shed.js","v/cc23961e/src/steps/show.js"];</script>
-<link rel="modulepreload" href="v/cc23961e/src/main.js">
-<link rel="modulepreload" href="v/cc23961e/src/load.js">
-<link rel="modulepreload" href="v/cc23961e/src/shell.js">
-<link rel="modulepreload" href="v/cc23961e/src/util.js">
-<link rel="modulepreload" href="v/cc23961e/src/remote.js">
-<link rel="modulepreload" href="v/cc23961e/src/core.js">
-<link rel="modulepreload" href="v/cc23961e/src/data.js">
-<link rel="modulepreload" href="v/cc23961e/src/garment-form.js">
-<link rel="modulepreload" href="v/cc23961e/src/garment-cut.js">
-<link rel="modulepreload" href="v/cc23961e/src/craft.js">
-<link rel="modulepreload" href="v/cc23961e/src/ui.js">
-<link rel="modulepreload" href="v/cc23961e/src/audio.js">
-<link rel="modulepreload" href="v/cc23961e/src/gazette.js">
-<link rel="modulepreload" href="v/cc23961e/src/frame.js">
-<link rel="modulepreload" href="v/cc23961e/src/pace.js">
-<link rel="modulepreload" href="v/cc23961e/src/meter.js">
-<link rel="modulepreload" href="v/cc23961e/src/rescue.js">
-<link rel="modulepreload" href="v/cc23961e/src/coach.js">
+<script>window.TWIRL_BUILD = "01.01 13:39 · 51e0d3"; window.TWIRL_WORLD = ["v/51e0d387/src/world.js","v/51e0d387/src/steps/fabric.js","n/2e9d42f1/three.module.min.js","n/2e9d42f1/three.core.min.js","v/51e0d387/src/steps/twirl.js","v/51e0d387/src/steps/turns.js","v/51e0d387/src/steps/shape.js","v/51e0d387/src/steps/cut.js","v/51e0d387/src/steps/offcut.js","v/51e0d387/src/steps/handkit.js","n/2e9d42f1/addons/loaders/GLTFLoader.js","n/2e9d42f1/addons/utils/BufferGeometryUtils.js","n/2e9d42f1/addons/utils/SkeletonUtils.js","v/51e0d387/src/steps/sew.js","v/51e0d387/src/steps/machine.js","v/51e0d387/src/steps/decor.js","v/51e0d387/src/steps/reveal.js","v/51e0d387/src/steps/snap.js","v/51e0d387/src/stage.js","v/51e0d387/src/fx.js","v/51e0d387/src/shaders/env.js","v/51e0d387/src/shaders/set.js","v/51e0d387/src/shaders/places.js","v/51e0d387/src/shaders/post.js","v/51e0d387/src/shaders/thin.js","v/51e0d387/src/shaders/glass.js","v/51e0d387/src/shaders/prove.js","v/51e0d387/src/shaders/turn.js","v/51e0d387/src/shaders/driver.js","v/51e0d387/src/shaders/safe.js","v/51e0d387/src/shaders/fabric.js","v/51e0d387/src/shaders/rungs.js","v/51e0d387/src/shaders/ledger.js","v/51e0d387/src/materials.js","v/51e0d387/src/shaders/worn.js","v/51e0d387/src/shaders/accent.js","v/51e0d387/src/shaders/swatch.js","v/51e0d387/src/shaders/bolt.js","v/51e0d387/src/heroine.js","v/51e0d387/src/garment.js","v/51e0d387/src/garment-body.js","v/51e0d387/src/cloth.js","v/51e0d387/src/garment-surface.js","v/51e0d387/src/surface-simd.js","v/51e0d387/src/simd.js","v/51e0d387/src/cloth-simd.js","v/51e0d387/src/garment-skirt.js","v/51e0d387/src/garment-tier.js","v/51e0d387/src/garment-stitch.js","v/51e0d387/src/garment-pipe.js","v/51e0d387/src/garment-bodice.js","v/51e0d387/src/garment-trim.js","v/51e0d387/src/garment-shed.js"];</script>
+<link rel="modulepreload" href="v/51e0d387/src/main.js">
+<link rel="modulepreload" href="v/51e0d387/src/load.js">
+<link rel="modulepreload" href="v/51e0d387/src/shell.js">
+<link rel="modulepreload" href="v/51e0d387/src/util.js">
+<link rel="modulepreload" href="v/51e0d387/src/remote.js">
+<link rel="modulepreload" href="v/51e0d387/src/core.js">
+<link rel="modulepreload" href="v/51e0d387/src/data.js">
+<link rel="modulepreload" href="v/51e0d387/src/garment-form.js">
+<link rel="modulepreload" href="v/51e0d387/src/garment-cut.js">
+<link rel="modulepreload" href="v/51e0d387/src/craft.js">
+<link rel="modulepreload" href="v/51e0d387/src/ui.js">
+<link rel="modulepreload" href="v/51e0d387/src/coach.js">
+<link rel="modulepreload" href="v/51e0d387/src/audio.js">
+<link rel="modulepreload" href="v/51e0d387/src/gazette.js">
+<link rel="modulepreload" href="v/51e0d387/src/frame.js">
+<link rel="modulepreload" href="v/51e0d387/src/pace.js">
+<link rel="modulepreload" href="v/51e0d387/src/meter.js">
+<link rel="modulepreload" href="v/51e0d387/src/rescue.js">
 </head>
 <body>
 <div id="frame">
@@ -121,6 +121,6 @@ html,body{margin:0;height:100%;background:#e6d8c8;overflow:hidden;overscroll-beh
 <!-- /лист загрузки -->
   <div id="lost" role="alertdialog" hidden><svg viewBox="0 0 92 92" aria-hidden="true"><path d="M78 46A32 32 0 1 1 46 14" stroke-dasharray="6 7"/><path d="M46 14l24-3" stroke="#b08d4f" stroke-width="3"/><path d="M64.6 11.4l3-.4" stroke="#fcf7ee" stroke-width="1.2"/></svg><h2>The atelier did not open</h2><p>Check your connection and try again</p><small></small><button type="button" onclick="location.reload()">Open again</button></div>
 </div>
-<script type="module" src="v/cc23961e/src/main.js" onerror="var r=/^(ru|be|uk|kk)/i.test(navigator.language),e=document.getElementById('lost');if(r){e.children[1].textContent='Мастерская не открылась';e.children[2].textContent='Проверьте связь и попробуйте ещё раз';e.children[4].textContent='Открыть ещё раз'}e.classList.add('stuck');e.hidden=false"></script>
+<script type="module" src="v/51e0d387/src/main.js" onerror="var r=/^(ru|be|uk|kk)/i.test(navigator.language),e=document.getElementById('lost');if(r){e.children[1].textContent='Мастерская не открылась';e.children[2].textContent='Проверьте связь и попробуйте ещё раз';e.children[4].textContent='Открыть ещё раз'}e.classList.add('stuck');e.hidden=false"></script>
 </body>
 </html>
