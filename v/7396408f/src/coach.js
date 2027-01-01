@@ -9,6 +9,7 @@
 //       light   () => [{ x, y, r } | { x, y, w, h, r } | { path, r }]      [] — без сумерек.   dim — насколько темно, .58
 //       mark    () => { x, y, w } | null      золотая черта: досюда вести (x — середина)
 //       text    { ru, en } | null;     at — 'auto' | 'top' | 'low';     avoid — () => [{ x, y, w, h }], что ещё словам не закрывать
+//       by      () => { x, y, w, h }   слова про эту кнопку: встают рядом, слева от неё и чуть выше, одной фразой с ней. Нет её или не влезли — место ищется как всегда
 //       live    (k, phase, x, y) => {}  k — доля пути 0…1, (x, y) — кончик пальца.  phase: 'in' 'grab' 'move' 'let' 'out' 'stop'
 //               'out' идёт с k от 1 к 0, последний вызов — ровно 0: вернуть можно плавно.  'stop' — вернуть сейчас же: палец уже на экране.
 //               Лёг он на саму вещь — она его: шаг перенимает её у руки, см. createTrail внизу
@@ -189,7 +190,9 @@ export function createCoach({ root, audio = null, haptic = null, raf = true }) {
   function sizeOf(v) { let q = sizes.get(v); if (q) return q; if (word.textContent !== v) word.textContent = v; q = [say.offsetWidth, say.offsetHeight]; if (q[0]) sizes.set(v, q); return q; }
   /** Где словам место: сетка мест, у каждого цена — что закроет и как далеко от начала жеста. Строка одна или две. */
   function place() {
-    const s = T(L.text); if (!s) { say.style.display = 'none'; return; } say.style.display = ''; const V = COACH.say, pad = V.gap * K, m = V.side * K, bad = [], add = (b, c, g = pad) => { if (b) bad.push({ x: b.x - g, y: b.y - g, w: b.w + g * 2, h: b.h + g * 2, c }); };
+    const s = T(L.text); if (!s) { say.style.display = 'none'; return; } say.style.display = ''; const V = COACH.say, pad = V.gap * K, m = V.side * K, by = guard(L.by); if (!L) return;
+    if (by) { const [w, hh] = sizeOf(s), x = by.x - pad - w; if (x >= m) { if (word.textContent !== s) word.textContent = s; where = { x, y: by.y + by.h / 2 - pad / 2 - hh, v: s }; return; } }
+    const bad = [], add = (b, c, g = pad) => { if (b) bad.push({ x: b.x - g, y: b.y - g, w: b.w + g * 2, h: b.h + g * 2, c }); };
     add(guard(coach.face), 30); const shy = L && guard(L.avoid) || []; if (!L) return; for (const b of shy) add(b, 14); const o = root.getBoundingClientRect(); for (const e of host.querySelectorAll('.wish .medal,.wish .leaf0,.l-bubble>*')) { const b = e.getBoundingClientRect(); if (b.width && b.height && getComputedStyle(e).opacity > .2) add({ x: b.left - o.left, y: b.top - o.top, w: b.width, h: b.height }, 14, 3 * K); } for (const b of L.spots || []) { const q = boxOf(b); add(q, q.w * q.h > W * H * .16 ? 3 : 7, 0); } add({ x: 0, y: 0, w: 58 * K, h: 200 * K }, 5, 0); add({ x: W - 58 * K, y: 0, w: 58 * K, h: 52 * K }, 9, 0);
     if (C && L.hand) for (let i = 0; i <= 6; i++) { along(C, C.len * i / 6, A); add({ x: A.x - 10 * K, y: A.y - 12 * K, w: 104 * K, h: 138 * K }, 5, 0); add({ x: A.x - 20 * K, y: A.y - 20 * K, w: 40 * K, h: 40 * K }, 12, 0); }
     const y0 = safe + (L.at === 'low' ? H * .58 : V.top * K), y1 = L.at === 'top' ? y0 + 30 * K : H - m, from = C ? { x: C.X[0], y: C.Y[0] } : L.spots?.[0] ? boxOf(L.spots[0]) : { x: W / 2, y: H / 2 }, cut = s.length > 7 && s.includes(' ') ? (() => { const far = (i) => Math.abs(i - s.length / 2) + (STICKS.test(s.slice(0, i)) ? 5 : 0), a = [...s].map((c, i) => (c === ' ' ? i : -1)).filter((i) => i > 0).sort((a, b) => far(a) - far(b))[0]; return s.slice(0, a) + '\n' + s.slice(a + 1); })() : null; let best = null;
@@ -251,7 +254,7 @@ export function createCoach({ root, audio = null, haptic = null, raf = true }) {
   const coach = {
     face: null,
     play(o) {
-      if (!o?.id) return; const rest = { thread: undefined, way: undefined, times: 0, text: null, dim: undefined, at: 'auto', avoid: null, mark: null, live: null, light: () => [], path: null, end: null, over: false, carry: null, till: 1 }, beat = { ...TIME[!o.hand ? 'none' : TIME[o.hand] ? o.hand : 'way'], ...o.time };
+      if (!o?.id) return; const rest = { thread: undefined, way: undefined, times: 0, text: null, dim: undefined, at: 'auto', avoid: null, by: null, mark: null, live: null, light: () => [], path: null, end: null, over: false, carry: null, till: 1 }, beat = { ...TIME[!o.hand ? 'none' : TIME[o.hand] ? o.hand : 'way'], ...o.time };
       if (L?.id === o.id) { const text = L.text; Object.assign(L, o, { beat }); if (shown && T(text) !== T(L.text)) place(); return; }                  // тот же урок — новые данные, показ не сбивается
       if (shown) hide(); passes = 0; L = { ...rest, ...o, beat, due: fingers.size ? Infinity : now + (o.wait || 0) }; fit(); wake();   // прошлый показ, если он гаснет, догасает сам: begin() начнёт с чистого
     },

@@ -421,7 +421,7 @@ export function nod(ctx, id, no = false, loud = false) { ctx.ui.root?.querySelec
 /** Рука на печати или на широкой кнопке, что встала на её место: «дальше». На кнопке слово своё, у печати его говорит ярлык. */
 export const onSeal = (ctx, key) => {
   const at = () => spotOf(ctx, '.l-next>button'), wide = () => !!ctx.ui.root?.querySelector?.('.l-next.worded'), text = { ru: 'Готово? Дальше!', en: 'Done? Next!' };
-  return { id: 'next', key, hand: 'tap', get text() { return wide() ? null : text; }, path: () => { const b = at(); return b && [tipOn(b)]; }, light: () => { const b = at(); return !b ? [] : wide() ? [{ x: b.x - 6, y: b.y - 6, w: b.w + 12, h: b.h + 12, r: b.h / 2 + 6 }] : [{ x: b.x + b.w / 2, y: b.y + b.h / 2, r: b.w * .62 }]; } };
+  return { id: 'next', key, hand: 'tap', get text() { return wide() ? null : text; }, by: at, path: () => { const b = at(); return b && [tipOn(b)]; }, light: () => { const b = at(); return !b ? [] : wide() ? [{ x: b.x - 6, y: b.y - 6, w: b.w + 12, h: b.h + 12, r: b.h / 2 + 6 }] : [{ x: b.x + b.w / 2, y: b.y + b.h / 2, r: b.w * .62 }]; } };
 };
 /** Рука на медали: под ней ярлык «как исполнить». Своего урока нет — только подсказка застывшему. */
 export const onMedal = (ctx, id) => { const at = () => spotOf(ctx, `.wish[data-id="${id}"] .medal`); return { id: 'ask', key: id, soft: true, hand: 'tap', text: { ru: 'Нажми — подскажу', en: 'Tap for a hint' }, path: () => { const b = at(); return b && [tipOn(b)]; }, light: () => { const b = at(); return b ? [{ x: b.x + b.w / 2, y: b.y + b.h / 2, r: b.w * .74 }] : []; } }; };

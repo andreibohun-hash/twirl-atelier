@@ -15,6 +15,7 @@ import { probe } from './shaders/driver.js';
 import { createBake, createFlat, RANGE } from './shaders/safe.js';
 import { createDetail } from './shaders/fabric.js';
 import { PLACES, PLATE_OF } from './shaders/places.js';
+import { decorations, paintPlate } from './atelier-room.js';
 import { RUNGS, density, rungOf } from './shaders/rungs.js';
 import { createLedger } from './shaders/ledger.js';
 export { RUNGS };
@@ -96,6 +97,9 @@ export async function createStage({ canvas, w, h, dpr = Math.min(globalThis.devi
   }
 
   // ───────────── задники: файл держим сжатым, на видеокарте — текущий и предыдущий ─────────────
+  // Кадрирование фона меняется с пропорцией экрана. Между индикатором
+  // шагов и головой клиентки оставляем место для вывески.
+  const plaqueY = () => Math.min(390, Math.max(200, Math.round(380 - 350 * (stage.h / stage.w - 1.775))));
   const plates = new Map(); let info = {}, lastPlates = [];
   const asset = (p) => new URL('../../../a/76346ee8/plates/' + p, import.meta.url).href;
   const plate = (id) => { if (!plates.has(id)) plates.set(id, { id, blob: null, tex: null, bok: null, used: 0 }); return plates.get(id); };
@@ -107,13 +111,29 @@ export async function createStage({ canvas, w, h, dpr = Math.min(globalThis.devi
     const p = await fetchPlate(id); if (p.tex) return p; if (p.busy) return p.busy;
     p.busy = (async () => {
       let img; if (p.blob) img = await createImageBitmap(p.blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none', imageOrientation: 'flipY' }).catch(() => null);
-      if (!img) img = sketchPlate(id);
-      const t = new THREE.Texture(img); t.flipY = !p.blob; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; t.needsUpdate = true; t.name = 'plate.' + id;
+      const flipped = !!img; if (!img) img = sketchPlate(id);
+      p.base = img; p.decor = decorations[id]; p.signY = plaqueY();
+      const t = new THREE.Texture(paintPlate(img, p.decor, flipped, null, p.signY)); t.flipY = !flipped; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; t.needsUpdate = true; t.name = 'plate.' + id;
       await lull(); await turn(true); if (!dead) renderer.initTexture(t); await lull(); await turn(true); p.tex = t; blur(p); p.busy = null; return p;
     })(); return p.busy;
   }
   const blur = (p) => { if (!p.bok && p.tex && !dead) p.bok = set.bokeh(p.tex, PLACES[p.id]?.glow ?? 1.5); return p; };
-  function dropPlates(keep) { for (const p of plates.values()) if (p.tex && !keep.includes(p.id)) { p.tex.dispose(); p.tex.image?.close?.(); p.bok?.dispose(); p.tex = p.bok = null; } }
+  function dropPlates(keep) { for (const p of plates.values()) if (p.tex && !keep.includes(p.id)) { p.tex.dispose(); p.base?.close?.(); p.bok?.dispose(); p.tex = p.bok = p.base = null; } }
+
+  // Настройки меняют уже загруженный задник, в том числе в середине перехода.
+  // Текстура одна. Подменить в шейдере надо только её размытую копию.
+  function redecorate(p) {
+    if (!p?.tex || dead) return;
+    if (p.decor === decorations[p.id] && (!(p.decor?.level >= 3) || p.signY === plaqueY())) return;
+    p.signY = plaqueY();
+    const t = p.tex, U = set.U;
+    p.decor = decorations[p.id];
+    t.image = paintPlate(p.base, p.decor, !t.flipY, t.image === p.base ? null : t.image, p.signY);
+    t.needsUpdate = true;
+    p.bok?.dispose(); p.bok = null; blur(p);
+    if (U.tA.value === t) U.tBokA.value = p.bok.texture;
+    if (U.tB.value === t) U.tBokB.value = p.bok.texture;
+  }
 
   // Всё, что готовится заранее, ждёт покоя: рука не на экране, камера стоит. Место уже нужно (rush) — не ждёт ничего.
   const lull = async () => { await going(); const till = performance.now() + LULL_MS; while (!rush && !dead && !stage.calm() && performance.now() < till) await tick(); };
@@ -277,6 +297,7 @@ export async function createStage({ canvas, w, h, dpr = Math.min(globalThis.devi
   /** Один кадр: cam — чьими глазами, target — экран или цель снимка, Hd и Rf — рабочие цели под этот размер; Rf нет — и отражения нет.
    *  only — один проход из четырёх: 0 контакт с тенью, 1 отражение, 2 сцена, 3 итог. Так под столом рисуется самый первый кадр. */
   function draw(cam, target, Hd, Rf, chain, force, only = -1) {
+    if (B) redecorate(plates.get(PLATE_OF[tr.to]));
     if (dead || !B || plain && only >= 0 && only !== 2) return; renderer.info.reset(); const U = set.U, small = !!SMALL[stage.sceneId], main = cam === camera; frame++; if (!force) { curtain(); if (main) glass.tick(now0, frame); }
     cam.updateMatrixWorld(); U.uInvVP.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse); U.uCam.value.setFromMatrixPosition(cam.matrixWorld); U.uCamSet.value.copy(U.uCam.value).applyMatrix3(U.uSetRot.value); set.cover(); U.uFig.value.copy(fig).applyMatrix3(U.uSetRot.value); set.FU.uFig.value = fig; if (plain) return bare(cam, target, Hd);
     const seeAir = air.visible, odd = frame & 1, alive = !small && root.visible && root.children.length > 0, up = alive ? seen(cam) : -1, useR = !!Rf && alive && N[21] > .02 && up > 0, blank = !filled;   // на крупном плане лифа ног в полу не видно — отражение не снимаем; blank — карта тени новая, пустая

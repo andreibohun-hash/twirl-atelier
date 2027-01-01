@@ -60,7 +60,7 @@
 //   ui.screen('morning', { order, page, photo, before, dress, letters: [{ order, note }, …] }) → 0 | 1    утро: полоса о вчерашнем платье, потом два письма — кому шить первой
 //       order, page, photo, dress — как у 'gazette'; page: null — сразу письма. На конверте — просьба (order.line; нет её — пожелания через запятую); note — слова о прошлом платье { ru, en }, первой строкой внутри письма, null — без них.
 //       Заказ 2 ссылается на вчерашний снимок: photo идёт в его письмо вырезкой из газеты. Полосы нет (пришли с титула) — тот же снимок можно дать письму самому: letters[i].clip — адрес картинки
-//       Полоса уезжает сама через UI.morning.read или по касанию, касание полосы разворачивает её обратно. Одно письмо в letters — тоже можно: под ним кнопка «Открыть письмо», через UI.morning.self после полосы оно открывается само. Писем два — «Выбрать» и вопрос «Кому шьём первой?».
+//       Полоса уезжает сама через UI.morning.read или по касанию, касание полосы разворачивает её обратно. Одно письмо в letters — тоже можно: после полосы оно через UI.morning.self открывается само (касание где угодно — сразу), и кнопки на нём нет. Полосы нет или игру свернули — кнопка «Открыть письмо», ждёт игрока. Писем два — «Выбрать» и вопрос «Кому шьём первой?».
 //       После ответа раскрытое письмо остаётся в руках поверх занавеса: ui.screen(null) его не трогает, а ui.screen('order', { order }) с тем же заказом подхватывает уже готовой карточкой.
 //       «За работу», нажатая ещё под занавесом, запоминается. Любой другой экран или шаг письмо убирает.
 //       letters: [{ order, first: true }] — самый первый экран в жизни: конверт с сургучом, рука на печати, внутри открытка и «Сшить»; ни альбома, ни настроек. Палец слышен с первого кадра. Открывает любое касание стола; не тронули за UI.first.help — на конверте вырастает кнопка со словами, рука идёт к ней
@@ -78,6 +78,7 @@
 // Тексты text везде — строка или пара { ru, en }.
 import { T, lang, setLang, log, clamp, lerp, smooth, damp, ease, TAU, mulberry32 } from './util.js';
 import { createTutor, tipOn } from './coach.js';
+import { paintTile } from './atelier-print.js';
 import { ORDERS, CLIENTS, SCENES, WISHES, HOW, HOW_LATER, CAUSE, STEP_NAMES, WISH_STATE, MOODS, FABRICS, TRIMS, DECOR, THREADS, HANDS, TURNS, RIDDLES, TURNS_ON, byId } from './data.js';
 
 const STORE = typeof __STORE__ !== 'undefined' && __STORE__;     // сборка для бота (build-store.mjs): всё, что под !STORE, в архив не попадает
@@ -238,7 +239,7 @@ const UI = {
     far: 1,           // сложенная полоса — в полный размер: заметки читают; тесно — ужмётся сама
     turn: [-1.1, .9], // градусы: письма лежат не по линейке
     peep: 34,         // px·K: полосу развернули снова — верх писем выглядывает снизу
-    self: 1700,       // мс: письмо одно — столько ждёт касания и открывается само
+    self: 800,        // мс: письмо одно и пришло с газетой — легло, и через столько открывается само: кнопки на нём нет
     guide: { wait: 1.6, pad: 3, over: 20 },   // рука у писем: с до урока, когда письма поехали · px·K: поля светлого пятна и насколько кнопка ниже конверта
     // письмо открывают: сургуч треснул · письмо вышло из конверта · конверт упал · письмо легло и раскрылось в два сгиба · выбор ушёл в игру
     pull: 110, out: 230, drop: 290, land: 300, bend: 190, crumb: 420, bend2: 110, answer: 940,
@@ -526,7 +527,9 @@ function solid(buf) {
 const sideOf = (f) => Math.max(24, Math.round(f.tile / SPAN * ROLL.cloth * PX));
 /** Плитку разбирает и ужимает браузер, в стороне от кадра; не умеет — ужмём сами, один раз. ready — плитка есть или её не будет. */
 function printAt(f) {
-  const key = f.map + ' ' + sideOf(f); let p = prints.get(key); if (p) return p; const n = sideOf(f), src = art('fabrics/' + f.map + '.webp'); prints.set(key, p = { tile: null, ready: null });
+  const key = f.map + ' ' + sideOf(f); let p = prints.get(key); if (p) return p; const n = sideOf(f); prints.set(key, p = { tile: null, ready: null });
+  if (f.designer) { p.tile = paintTile(sheet(n, n)[0], f.id); p.ready = Promise.resolve(); return p; }
+  const src = art('fabrics/' + f.map + '.webp');
   p.ready = fetch(src).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then((b) => createImageBitmap(new Blob(f.family === 'brocade' ? [b] : solid(b), { type: 'image/webp' }), { resizeWidth: n, resizeHeight: n, resizeQuality: 'high' })).then((b) => { p.tile = b; }).catch(async () => { const im = new Image(); im.src = src; try { await im.decode(); const [c, g] = sheet(n, n); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, n, n); p.tile = c; } catch { /* рисунка нет — останется гладкая ткань */ } }); return p;
 }
 const printOf = (id) => { const f = byId(FABRICS, id); return f?.map ? printAt(f).tile : null; };
@@ -1293,7 +1296,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   // ───────────────────────────── застыл на странице ─────────────────────────────
   /** Подсказки на страницах — та же лестница, что и в шагах (createTutor, coach.js): рука нажимает нужную кнопку; не помогло или жмут мимо — вокруг темнеет, светлой остаётся она одна. */
   let aim = null, aimT = 0, aimN = 0;                           // { plan, when } — куда ведём сейчас; aimN — который это план: новый — лестница сначала
-  const guide = createTutor({ get coach() { return ui.coach; }, get learn() { return ui.learn; }, get save() { return book(); } }, () => (aim && !document.hidden && ui.learn && !ui.learn.off && aim.when() ? aim.plan : null), () => aimN);
+  const guide = createTutor({ get coach() { return ui.coach; }, get learn() { return ui.learn; }, get save() { return book(); } }, () => (aim && !ui.atelier?.visible && !document.hidden && ui.learn && !ui.learn.off && aim.when() ? aim.plan : null), () => aimN);
   /** plan — что показывать (tapping), when — пора ли. Новый план сменяет прежний. → убрать свой */
   function pointTo(plan, when = () => true) {
     const me = aim = { plan, when }; aimN++; clearInterval(aimT); guide.stop(); guide.begin(); root.classList.add('leading'); aimT = setInterval(() => guide.update(performance.now() / 1000), 120);
@@ -1317,7 +1320,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     return new Promise((answer) => {
       const done = (a) => { if (proof !== me) return; me.close(); log('event', 'ui.verdict', kind + ' ' + a); answer(a); }, touch = (ev) => { if (performance.now() - t0 < P.deaf || ev.target.closest?.('.menu,.l-pages,.l-curtain')) return; done('next'); };
       const me = proof = {
-        paint() { const s = T(D.words[word]); say.firstChild.textContent = nb(s); e.setAttribute('role', 'group'); e.setAttribute('aria-label', T(D.name) + ': ' + s); acts.replaceChildren(...(o.redo === false ? [] : [btn('quiet', svg('undo') + `<span>${T(o.old && kind === 'cut' ? TEXT.trim : D.redo)}</span>`, () => done('redo'))]), mainBtn(T(TEXT.next), () => done('next'))); },
+        paint() { const s = T(D.said[word]); say.firstChild.textContent = nb(s); e.setAttribute('role', 'group'); e.setAttribute('aria-label', s); acts.replaceChildren(...(o.redo === false ? [] : [btn('quiet', svg('undo') + `<span>${T(o.old && kind === 'cut' ? TEXT.trim : D.redo)}</span>`, () => done('redo'))]), mainBtn(T(TEXT.next), () => done('next'))); },
         close() { if (proof !== me) return; proof = null; tip(); timers.forEach(clearTimeout); removeEventListener('pointerdown', touch, true); e.classList.add('deaf'); const x = slide(e, { ms: 240 }), gone = () => { e.remove(); if (!proof) L.verdict.hidden = true; }; if (x) { x.onfinish = gone; setTimeout(gone, 320); } else gone(); },
       };
       const tip = best ? () => {} : pointTo(tapping('next', () => [acts.querySelector('.btn.main')]), () => proof === me && !live);
@@ -1406,7 +1409,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
       const news = gifts.length ? box('news', text('p', 'cap2', T(TEXT.opened)), box('goods' + (gifts.length > 2 ? ' many' : ''), ...gifts)) : null;
       const top = text('p', 'place', [T(byId(CLIENTS, order?.client)?.name), T(byId(SCENES, order?.scene)?.name)].filter(Boolean).join(' · ')), keep = was && saver(pg, 'twirl-atelier-before-after.jpg', 'pair', () => pairSheet({ order, before, photo, turn })), twirl = btn('quiet', svg('twirl') + `<span>${T(TEXT.again)}</span>`, () => go('again')), on1 = mainBtn(T(next.length ? TEXT.client : TEXT.next), () => go('next')), foot = box('foot', on1, keep ? box('duo', twirl, keep.el) : twirl);
       if (next.length) { on1.classList.add('to-client'); on1.prepend(...next.slice(0, 2).map((id) => portrait(id))); }      // кто ждёт — на самой кнопке
-      if (maiden) { e.classList.add('maiden'); if (twice || goal1) stage.classList.add(twice ? 'hung2' : 'hung'); } e.append(...[maiden ? null : top, stage, row, rows, news, foot].filter(Boolean));
+      if (maiden) { e.classList.add('maiden'); if (twice || goal1) stage.classList.add(twice ? 'hung2' : 'hung'); } e.append(...[maiden ? null : top, stage, row, rows, news, ui.atelier?.entry('result', action => answer(pg, action)), foot].filter(Boolean));
       // Сердечки встают, пока их ждут, — меньше чем за секунду. Наливаются от каждой строки: искра летит из строки туда, где сейчас уровень; в конце — ровно res.hearts
       let level = 0, full = 0, over = false, rush = false; const k = Math.min(1, H3 / Math.max(1e-6, UI.share.wish * G.wish + UI.share.cut * (G.cut?.q ?? 0) + UI.share.seam * (G.seam?.q ?? 0)));   // округление вниз не отнимает налитое: доли чуть меньше
       const fill = (v, last) => { if (over || (v <= level && !last)) return; if (v > level) owe(hs[Math.min(2, Math.floor(v - 1e-6))], v); level = v; over = !!last; hs.forEach((x, i) => x.set(v - i)); while (full < 3 && v >= full + 1 - 1e-6) { const x = hs[full]; snd('heart', { n: full++ }); buzz('pop'); if (!rush) anim(x, [{ transform: 'none' }, { transform: 'scale(1.28)' }, { transform: 'none' }], 420, { delay: C.fill * .5, easing: EASE.back }); } };
@@ -1455,26 +1458,28 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
     morning(pg, { page = null, photo = null, before = null, dress = null, letters = null, tools = null }) {
       if (letters?.[0]?.first) return firstDesk(pg, letters[0]); if (letters?.[0]?.draft) return draftDesk(pg, letters[0], tools);
       const e = pg.el, G = UI.gazette, M = UI.morning, scrapOf = (x) => { const src = x.clip || (x.order.n === 2 && page ? photo : null); return src ? { ...x, scrap: clipping(src, T(byId(CLIENTS, ORDERS.find((o) => o.n === x.order.n - 1)?.client)?.name) || '') } : x; }, list = (letters || []).slice(0, 2).map(scrapOf), later = [], after = (ms, f) => { const t = setTimeout(f, ms); later.push(t); return t; }; e.classList.add('desk'); e.append(deskTop()); if (!page) e.classList.add('solo', ...(list.length === 1 ? ['alone'] : [])); if (list.length) root.classList.add('mailing');
+      const hub = !page && list.length && ui.atelier?.entry('desk', action => answer(pg, action));
+      if (hub) e.append(hub);
       const now = !page && pg.from !== 'title', things = list.length ? deskTools(pg, tools) : []; e.append(...(page ? [] : [h('div', 'desk-mark', LOGO)]), ...things, ...(page ? [] : [dust()]));
       let phase = page ? 'read' : 'pick', at = Infinity, tapped = 0, autoT = 0; requestAnimationFrame(() => { at = performance.now(); }); for (const c of CLIENTS) faceOf(c.id);   // read — читают полосу, pick — выбирают письмо, again — полосу развернули снова, gone — письмо открыто
       const P = page ? broadsheet(pg, { page, photo, before, dress, after }) : null, mail = list.length ? post(list, (i) => pick(i)) : null; if (mail) e.append(...[mail.el, mail.ask].filter(Boolean)); else e.append(btn('gz-go', `<span>${T(TEXT.next)}</span>`, (ev, to) => hit(to)));
-      const go = e.querySelector('.gz-go'), self = list.length === 1 && !!page;
+      const go = e.querySelector('.gz-go'); let self = list.length === 1 && !!page; mail?.el.classList.toggle('itself', self);      // письмо одно и пришло с газетой — открывается само, нажимать нечего. Свернули игру — дождётся игрока, и на конверт встаёт кнопка
       // Рука. Первое утро с выбором — урок: светлые оба письма, палец нажимает кнопку то на одном, то на другом, пока не выберут. В остальные дни — только застывшему: лестница та же, что в шагах
       let tip = () => {}; const lesson = () => list.length > 1 && !!ui.learn?.need?.('mail'), show = () => { tip(); if (mail && !self) tip = pointTo(tapping('mail', () => mail.envs.map((b) => b.querySelector('.env-go')), { soft: list.length < 2, wait: M.guide.wait, light: () => mail.envs.map((b) => { const o = spot(b), q = M.guide.pad * K; return { x: o.x - q, y: o.y - q, w: o.w + q * 2, h: o.h + q * 2 + M.guide.over * K, r: 12 * K }; }), press: (i) => mail.envs[i], let: (i) => mail.nod(i) }), () => phase === 'pick' && !ticket); };
       pg.leave = () => { later.forEach(clearTimeout); tip(); root.classList.remove('mailing'); };
       /** Вещи лежат по бокам от строки над письмами, у края газеты; без газеты — вровень со знаком ателье. */
       const layThings = (on) => { if (!mail || !P) return; const top = mail.ask ? mail.ask.offsetTop + mail.ask.offsetHeight / 2 - 38 * K : mail.el.offsetTop - 74 * K; for (const x of things) { x.classList.add('slim'); if (on) x.style.top = top.toFixed(1) + 'px'; x.classList.toggle('on', on); } };      // между газетой и письмами тесно: альбом и катушка здесь мельче
-      const toMail = () => { clearTimeout(autoT); phase = 'pick'; pg.back = null; at = now ? -1e9 : performance.now(); P?.tuck(() => mail.top()); layThings(true); if (now) mail.show(true); else after(P ? M.mail : 0, () => { if (phase === 'pick') mail.show(); }); if (self) autoT = after(M.mail + M.slide + M.self, () => { if (phase === 'pick' && !document.hidden) take(0); }); show(); };
+      const toMail = () => { clearTimeout(autoT); phase = 'pick'; pg.back = null; at = now ? -1e9 : performance.now(); P?.tuck(() => mail.top()); layThings(true); if (now) mail.show(true); else after(P ? M.mail : 0, () => { if (phase === 'pick') mail.show(); }); if (self) autoT = after(M.mail + M.slide + M.self, () => { if (phase !== 'pick') return; if (!document.hidden) return take(0); self = false; mail.el.classList.remove('itself'); show(); }); show(); };
       const toPaper = () => { phase = 'again'; pg.back = toMail; clearTimeout(autoT); tip(); P.spread(); mail.peep(); layThings(false); };
       // касание где угодно; первые полсекунды — ещё с прошлого экрана
       touch(e, (ev, to) => hit(to), { again: true });
       function hit(to) {
         audio?.unlock(); tapped = performance.now(); if (phase === 'read' && tapped - at < G.guard) return;
         if (!mail) { snd('whoosh', { gain: .55 }); buzz('tick'); answer(pg, 'next'); return; }
-        if (phase === 'read' || phase === 'again') { buzz('tick'); toMail(); } else if (phase === 'pick' && P && tapped - at > M.deaf && to.closest('.gz')) { buzz('tick'); toPaper(); } else if (phase === 'pick' && tapped - at > M.deaf) mail.nod();      // мимо письма — письма отзываются: нажимать их
+        if (phase === 'read' || phase === 'again') { buzz('tick'); toMail(); } else if (phase === 'pick' && tapped - at > M.deaf) { if (self) take(0); else if (P && to.closest('.gz')) { buzz('tick'); toPaper(); } else mail.nod(); }      // откроется само — касание торопит; писем два — газету можно развернуть снова, а мимо письма — письма отзываются: нажимать их
       }
       function pick(i) { if (phase === 'again') return toMail(); const t = performance.now(), drum = t - tapped < M.drum; tapped = t; if (phase !== 'pick' || t - at < M.deaf || drum) return false; take(i); }
-      function take(i) { const first = lesson(); phase = 'gone'; clearTimeout(autoT); tip(); if (first) ui.learn.done('mail'); log('event', 'letter', list[i].order.id); unseal(mail, i, list[i], after); after(still.matches ? 0 : M.answer, () => answer(pg, i)); }
+      function take(i) { if (hub) hub.hidden=true; const first = lesson(); phase = 'gone'; clearTimeout(autoT); tip(); if (first) ui.learn.done('mail'); log('event', 'letter', list[i].order.id); unseal(mail, i, list[i], after); after(still.matches ? 0 : M.answer, () => answer(pg, i)); }
       const print = () => list.forEach((x) => x.scrap?.print()); if (P) P.landed.then(print); else after(M.rise, print);                  // вырезка печатается, когда полоса уже лежит: полёт не цепляется
       pg.flat = !!P; if (P) P.landed.then(() => { if (pg.alive && mail && phase === 'read') autoT = after(M.read[Math.min(M.read.length, page.no || 1) - 1], toMail); }); else if (now) { pg.flat = true; queueMicrotask(() => { if (!pg.alive) return; markAt(e, (mail.ask || mail.el).offsetTop); toMail(); }); } else { queueMicrotask(() => markAt(e, (mail.ask || mail.el).offsetTop)); after(still.matches ? 0 : M.rise + 40, () => { pg.flat = true; }); anim(e, [{ transform: 'translateY(100%)' }, { transform: 'none' }], M.rise); after(still.matches ? 0 : M.rise * .55, toMail); }
       pg.exit = () => {
@@ -1630,7 +1635,7 @@ export function createUI({ root, audio, haptic, M = null, core = null, save = nu
   function readyBolt(order, pg) { if (order.cloth) setTimeout(() => { if (pg.alive) stripOf(order.cloth.fabric); }, UI.bolt.warm); }
   /** Кнопка прямо на конверте: он нажимается весь, а кнопка говорит, что это можно нажать и что будет. */
   const envGo = (label) => h('span', 'btn main env-go', `<span>${T(label)}</span>`);
-  /** Конверты на столе. Один — «Открыть письмо», два — «Выбрать» на каждом. */
+  /** Конверты на столе. Один — «Открыть письмо» (.itself — откроется само, кнопки нет), два — «Выбрать» на каждом. */
   function post(list, fn) {
     const M = UI.morning, two = list.length > 1, el = box('mail' + (two ? '' : ' one')), ask = two ? box('whom', text('p', '', T(TEXT.whom))) : null, rest = (i) => `rotate(${M.turn[i]}deg)`, off = () => `translateY(${H}px) rotate(6deg)`;
     const envs = list.map(({ order }, i) => {

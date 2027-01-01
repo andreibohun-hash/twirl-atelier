@@ -1,5 +1,7 @@
 /* ЯДРО */
-import { FAMILIES, FABRICS, TRIMS, DECOR, CLIENTS, SCENES, WISHES, HOW, ORDERS, ITEM_MOODS, THREADS, FREE_LINES, TURNS_ON, STORY, TURN_ORDERS, OLD_LINES, OLD_BOX, GUESTS } from './data.js';
+import * as atelier from './atelier-core.js';
+export { atelier };
+import { FAMILIES, FABRICS, DESIGNER_FABRICS, TRIMS, DECOR, CLIENTS, SCENES, WISHES, HOW, ORDERS, ITEM_MOODS, THREADS, FREE_LINES, TURNS_ON, STORY, TURN_ORDERS, OLD_LINES, OLD_BOX, GUESTS } from './data.js';
 import { clamp, mulberry32, smooth, TAU } from './util.js';
 import { hasSleeve, FORM, levels, knots, tiersOf } from './garment-form.js';
 import { MEASURE } from './garment-cut.js';
@@ -100,7 +102,9 @@ export const CFG = {
 export const SAVE_KEY = CFG.saveKey;
 const items = new Map([...FABRICS, ...TRIMS, ...DECOR].map(item => [item.id, item]));
 const threads = new Map(THREADS.map(t => [t.id, t]));
+const catalogue = [...items.keys()];
 const initial = [...items.values()].filter(item => item.price === 0).map(item => item.id);
+for (const x of DESIGNER_FABRICS) items.set(x.id, x);
 const gifts = new Set(ORDERS.flatMap(o => o.opens));
 const places = SCENES.filter(s => s.id !== 'atelier');
 // Второе письмо можно выбрать несколько раз подряд. Учитываем только полученные подарки.
@@ -161,6 +165,7 @@ export function newDress(seed = 1) {
 export function startDress(order, seed = 1) {
   const d = newDress(seed);
   if (order.start) Object.assign(d.shape, order.start.shape);
+  if (order.designer) for (const k in d.fabric) d.fabric[k] = order.designer;
   if (order.turn === 'old') {
     Object.assign(d.shape, order.old.shape);
     Object.assign(d.fabric, order.old.fabric);
@@ -190,7 +195,7 @@ export function dowry(order, dress) {
 
 export function tools(save, order) {
   const which = order ?? nextOrder(save);
-  const n = CFG.line ? count(save) + 1 : which?.n;
+  const n = which?.designer ? 2 : CFG.line ? count(save) + 1 : which?.n;
   const has = key => !n || n >= CFG.lessons[key] || which?.classic === true;
   return { motif: has('motif'), spool: has('spool'), chips: has('chips'), mood: has('mood'),
     pick2: count(save) >= CFG.lessons.mailAfter };
@@ -198,7 +203,7 @@ export function tools(save, order) {
 
 // Сценарий может вернуться, номер попытки меняет только сдача платья.
 export function level(save, order) {
-  return { n: count(save) + 1, tag: order.n ? order.id : 'free' };
+  return { n: count(save) + 1, tag: order.designer ? 'designer' : order.n ? order.id : 'free' };
 }
 
 // Вчерашний подарок зависит от выбора игрока, включая перестановки и пропуски.
@@ -216,6 +221,7 @@ const shopping = save => !CFG.line || count(save) + 1 >= CFG.lessons.shop;
 export function shelf(save, order, kind) {
   if (order.steps && !order.steps.includes(kind)) return [];
   const open = unlocked(save, order), fresh = previousGift(save);
+  const personal = kind === 'fabric' && !order.designer ? save.opened.filter(id => items.get(id)?.designer).reverse() : [];
   if (order.shelf?.[kind]) {
     const ids = [...order.shelf[kind]], [id, instead] = order.deal || [], at = ids.indexOf(instead);
     if (at >= 0 && (open.has(id) || shopping(save) && save.coins >= items.get(id).price)) ids[at] = id;
@@ -225,7 +231,7 @@ export function shelf(save, order, kind) {
       if (ids.includes(gift) || !!items.get(gift).family !== (kind === 'fabric')) continue;
       ids.splice(3, 0, gift);
     }
-    return ids;
+    return [...ids, ...personal];
   }
   const list = kind === 'fabric' ? FABRICS : kind === 'decor' ? ornaments : [];
   const first = order.cloth?.fabric;
@@ -238,6 +244,8 @@ export function shelf(save, order, kind) {
   const buyable = offer(save, order, kind), at = ids.indexOf(buyable);
   const spot = kind === 'fabric' || at < 0 || fresh.includes(ids[3]) ? 4 : 3;
   if (at > spot) ids.splice(spot, 0, ...ids.splice(at, 1));
+  // Первые пять позиций нужны для подарка, текущего задания и покупки.
+  if (personal.length) ids.splice(5, 0, ...personal);
   return ids;
 }
 
@@ -483,7 +491,7 @@ function validDress(d) {
 }
 
 function validCard(a) {
-  return isId(a?.id) && typeof a.order === 'string' && (orderIds.has(a.order) || /^free-\d+$/.test(a.order)) &&
+  return isId(a?.id) && typeof a.order === 'string' && (orderIds.has(a.order) || atelier.special(a.order) || /^free-\d+$/.test(a.order)) &&
     (a.loop === undefined || uint(a.loop) && a.loop > 0 && orderIds.has(a.order)) &&
     (a.multiplier === undefined || [2, 3].includes(a.multiplier)) && (a.amended === undefined || a.amended === true) &&
     (!Object.hasOwn(a, 'turn') || CFG.turns.order.includes(a.turn?.id) && typeof a.turn.good === 'boolean') &&
@@ -536,6 +544,10 @@ export function migrate(raw) {
     }
     // Поля прежнего показа мод (shows, lastShow, showMin) просто не переносим.
     const progress = { seed: s.seed, done, count: total };
+    if (s.atelier) {
+      progress.atelier = atelier.state({ ...s, count: total });
+      progress.atelier.briefs = progress.atelier.briefs.filter(id => s.opened.includes(id));
+    }
     if (uint(s.repeats) && s.repeats && s.repeats <= total - done.length) progress.repeats = s.repeats;
     if (Array.isArray(s.loan)) {
       const ids = s.loan.filter(id => items.get(id)?.price && !gifts.has(id) && !s.opened.includes(id));
@@ -577,7 +589,7 @@ export function migrate(raw) {
 }
 
 export function unlocked(save, order) {
-  const have = new Set(save.unlockAll ? items.keys() : [...save.opened, ...guaranteed(save), ...(save.loan || [])]);
+  const have = new Set(save.unlockAll ? [...catalogue, ...save.opened] : [...save.opened, ...guaranteed(save), ...(save.loan || [])]);
   // Если дарительницу пропустили, рулон из короткого урока всё равно можно
   // использовать в этом заказе. Заказ и подарок в прогрессе не засчитываются.
   if (order?.shelf) for (const ids of Object.values(order.shelf)) {
@@ -590,7 +602,7 @@ export function unlocked(save, order) {
 
 export function buy(save, id) {
   const item = items.get(id);
-  if (!item || !shopping(save) || unlocked({ ...save, loan: undefined }).has(id) || save.coins < item.price) return { ok: false, save };
+  if (!item || item.designer || !shopping(save) || unlocked({ ...save, loan: undefined }).has(id) || save.coins < item.price) return { ok: false, save };
   const next = { ...save, coins: save.coins - item.price, opened: [...save.opened, id] };
   if (save.loan?.includes(id)) {
     next.loan = save.loan.filter(x => x !== id);
@@ -669,7 +681,7 @@ export function setDraft(save, order, step, dress) {
   // Сосед участвует в броске свободного письма. Закрепляем его
   // при принятии, иначе новый конфиг может сменить пожелания у недошитого платья.
   let mail;
-  if (!order.n) {
+  if (!order.n && !order.designer) {
     if (save.draft?.order === order.id) mail = save.draft.mail;
     else if (CFG.line) {
       const pair = storyMail(save);
@@ -679,7 +691,7 @@ export function setDraft(save, order, step, dress) {
   }
   const next = { ...save, draft: draftRecord(order, step, snapshot(dress), mail) };
   if (save.draft && (save.draft.order !== order.id || save.draft.loop !== order.loop)) delete next.loan;
-  if (!order.n && !mail && !save.waiting && onlyBox(save)) {
+  if (!order.n && !order.designer && !mail && !save.waiting && onlyBox(save)) {
     const { id, client } = nextOrder(save);
     next.waiting = { id, client };
   }
@@ -689,6 +701,7 @@ export function setDraft(save, order, step, dress) {
 export function draftOrder(save) {
   const id = save.draft?.order;
   if (typeof id !== 'string') return null;
+  if (atelier.special(id)) return atelier.commission(save, 'atelier_' + id.slice(-2));
   if (!id.startsWith('free-')) {
     if (!save.draft.classic) {
       const o = id === 'box' || save.draft.client ? storyOrder(id, save.draft.client ?? OLD_BOX.client) :
@@ -727,6 +740,7 @@ export function draftOrder(save) {
 
 export function finish(save, order, dress, res = evaluate(dress, order)) {
   const { id, n, client, scene } = order;
+  if (order.designer && (!save.draft || dress.fabric.skirt !== order.designer || atelier.commission(save, order.designer)?.id !== id)) return save;
   // Повторная сдача той же карточки не даёт денег. Явный повтор через setDraft допустим.
   if (save.draft) {
     if (save.draft.order !== id || save.draft.loop !== order.loop) return save;
@@ -752,7 +766,7 @@ export function finish(save, order, dress, res = evaluate(dress, order)) {
       next.waiting = { id: other.id, client: other.client };
     } else delete next.waiting;
   }
-  return next;
+  return atelier.complete(next, order);
 }
 
 // Результат уже оплачен. На карточке остаётся ровно одна запись даже после
@@ -963,7 +977,7 @@ export function sampleDress(order, { showcase = false, previous = false } = {}) 
   const id = order.id;
   const seed = order.n ? 1 + order.n * 101 : Number(id.slice(5));
   const rolls = !order.n && seed < seedRange ? oldFabrics(ORDERS.length) : swatches;
-  const [fabric, shape] = order.n ? samples[id] : [order.cloth?.fabric || matchingFabric(order.wishes, rolls).id, {}];
+  const [fabric, shape] = order.n ? samples[id] : [order.designer || order.cloth?.fabric || matchingFabric(order.wishes, rolls).id, {}];
   const d = newDress(seed);
   Object.assign(d.shape, order.start?.shape, shape);
   for (const key of Object.keys(d.fabric)) d.fabric[key] = fabric;
@@ -1248,7 +1262,7 @@ function inspect(dress, quick, previous = false, order, fractions) {
   let balance = 0, weight = 0, texture = 0, density = 0, flowers = 0;
 
   function add(item, score, area, color = item.color, amount = area / areaSum) {
-    const profile = profiles[item.id];
+    const profile = profiles[item.id] || ITEM_MOODS[item.id];
     for (let i = 0; i < 3; i++) m[i] += profile[i] * amount;
     for (const tag of item.tags) tags[tag] = Math.max(tags[tag] || 0, score);
     if (item.hue) hue[item.hue] = Math.max(hue[item.hue] || 0, score);

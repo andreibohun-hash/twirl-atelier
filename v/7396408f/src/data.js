@@ -36,6 +36,33 @@ export const FABRICS = [
   { id: 'sequin_fan',       family: 'sequin',  color: '#934952', color2: '#ffe9ca', map: 'sequin_fan',     tile: 0.30, hue: 'pink',  tags: ['print', 'shine'],   price: 830, name: { ru: 'Пайетки «Веер»', en: 'Deco fan sequins' } },
 ];
 
+/** Авторские отрезы не входят в ассортимент лавки. Индексы цвета и рисунка записаны в id и в сохранении.
+ *  Шампань — награда за коллекцию. map здесь обозначает плитку из atelier-print.js, а не файл WebP. */
+export const DESIGNER_COLORS = [
+  { name: { ru: 'Малина',  en: 'Raspberry' }, color: '#be3b61', hue: 'pink',  ink: '#71183f', petal: '#ffacac', leaf: '#8bdbb7' },
+  { name: { ru: 'Лагуна',  en: 'Lagoon' },    color: '#108883', hue: 'green', ink: '#07505d', petal: '#f99b85', leaf: '#95ebc2' },
+  { name: { ru: 'Черника', en: 'Blueberry' }, color: '#343e88', hue: 'blue',  ink: '#1e2057', petal: '#dca8fe', leaf: '#88d9ee' },
+  { name: { ru: 'Шампань', en: 'Champagne' }, color: '#eac280', hue: 'gold',  ink: '#813547', petal: '#d9526e', leaf: '#217c77' },
+];
+export const DESIGNER_PRINTS = [
+  { name: { ru: 'Сакура',  en: 'Sakura' },     family: 'satin',  tile: .42, tags: ['print', 'flowers', 'shine'] },
+  { name: { ru: 'Горошек', en: 'Polka dots' }, family: 'cotton', tile: .24, tags: ['print'] },
+  { name: { ru: 'Звёзды',  en: 'Stars' },      family: 'velvet', tile: .38, tags: ['print', 'shine'] },
+];
+const designerNames = [
+  [{ ru: 'Малиновая сакура', en: 'Raspberry blossom' }, { ru: 'Малиновый горошек', en: 'Raspberry dots' }, { ru: 'Малиновые звёзды', en: 'Raspberry stars' }],
+  [{ ru: 'Сакура у лагуны',  en: 'Lagoon blossom' },    { ru: 'Жемчуг лагуны',     en: 'Lagoon pearls' },  { ru: 'Звёзды лагуны',    en: 'Lagoon stars' }],
+  [{ ru: 'Черничная сакура', en: 'Blueberry blossom' }, { ru: 'Черничный горошек', en: 'Blueberry dots' }, { ru: 'Черничные звёзды', en: 'Blueberry stars' }],
+  [{ ru: 'Золотая сакура',   en: 'Golden blossom' },    { ru: 'Золотой горошек',   en: 'Golden dots' },    { ru: 'Золотые звёзды',   en: 'Golden stars' }],
+];
+export const DESIGNER_FABRICS = DESIGNER_COLORS.flatMap(({ color, hue, ink }, palette) =>
+  DESIGNER_PRINTS.map(({ family, tile, tags }, print) => {
+    const id = 'atelier_' + palette + print;
+    return { id, designer: true, palette, print, family, color, color2: hue === 'gold' ? ink : '#fff1cb', map: id, tile, hue,
+      tags: hue === 'blue' ? [...tags, 'dark'] : tags, price: 0, name: designerNames[palette][print] };
+  })
+);
+
 /** Отделка: ложится пальцем вдоль края. width — м; art — assets/trims/<id>.webp (лента с альфой, повтор по длине repeat, м) или null, если рисует код. */
 export const TRIMS = [
   { id: 'lace_scallop', width: 0.035, repeat: 0.10, art: 'lace_scallop', color: '#fff8ee', tags: ['lace'],          price: 0,   name: { ru: 'Кружево-фестон',   en: 'Scallop lace' } },
@@ -91,6 +118,18 @@ export const ITEM_MOODS = {
   satin_crane:         [   6,        9,       1 ],
   velvet_stars:        [  18,        9,      20 ],
   sequin_fan:          [  18,       38,       3 ],
+  atelier_00:          [  -9,        9,      -2 ],
+  atelier_01:          [  15,       -6,     -16 ],
+  atelier_02:          [  14,        9,      20 ],
+  atelier_10:          [  -5,        9,       1 ],
+  atelier_11:          [  -8,       -6,     -17 ],
+  atelier_12:          [  10,        9,      20 ],
+  atelier_20:          [   4,        9,       3 ],
+  atelier_21:          [  12,       -6,     -15 ],
+  atelier_22:          [  18,        9,      20 ],
+  atelier_30:          [  -8,       12,      -2 ],
+  atelier_31:          [  -7,       -6,     -17 ],
+  atelier_32:          [  13,       12,      20 ],
   lace_scallop:        [ -16,        7,       0 ],
   ribbon_satin:        [  -3,        4,       0 ],
   ruffle_self:         [  -6,       10,       3 ],
@@ -243,12 +282,14 @@ export const LINES = {
   },
 };
 
-/** Слова про руки, от худшего к лучшему. Индекс — word из core.handsGrade. Показывают итог шага (ui.verdict) и карточка заказа; how — на ярлыке карточки: как в другой раз взять целое сердце. */
+/** Слова про руки, от худшего к лучшему. Индекс — word из core.handsGrade. words — на карточке заказа, в строке с именем; said — итог шага (ui.verdict): там имени рядом нет, фраза называет работу сама; how — на ярлыке карточки: как в другой раз взять целое сердце. */
 export const HANDS = {
   cut:  { name: { ru: 'Крой',    en: 'Cut' },  redo: { ru: 'Новый отрез', en: 'Fresh cloth' }, how: { ru: 'Держите палец на дорожке', en: 'Keep your finger on the path' },
-    words: [{ ru: 'кривовато', en: 'a bit wobbly' }, { ru: 'почти чисто', en: 'nearly clean' }, { ru: 'чисто', en: 'clean' }] },
+    words: [{ ru: 'кривовато', en: 'a bit wobbly' }, { ru: 'почти чисто', en: 'nearly clean' }, { ru: 'чисто', en: 'clean' }],
+    said: [{ ru: 'кривоватый крой', en: 'a wobbly cut' }, { ru: 'почти чистый крой', en: 'a nearly clean cut' }, { ru: 'чистый крой', en: 'a clean cut' }] },
   seam: { name: { ru: 'Строчка', en: 'Seam' }, redo: { ru: 'Распороть',   en: 'Unpick it' }, how: { ru: 'Держите мел под иглой', en: 'Keep the chalk under the needle' },
-    words: [{ ru: 'кривовато', en: 'a bit wobbly' }, { ru: 'почти ровно', en: 'almost straight' }, { ru: 'ровно', en: 'straight' }] },
+    words: [{ ru: 'кривовато', en: 'a bit wobbly' }, { ru: 'почти ровно', en: 'almost straight' }, { ru: 'ровно', en: 'straight' }],
+    said: [{ ru: 'кривоватый шов', en: 'a wobbly seam' }, { ru: 'почти ровный шов', en: 'an almost straight seam' }, { ru: 'ровный шов', en: 'a straight seam' }] },
 };
 
 /** Повод свободного заказа: клиентка → место → две строки на выбор. О платье ни слова: о нём говорят пожелания, строка не должна с ними спорить. */
@@ -517,4 +558,4 @@ export const OLD_LINES = {
   moon: { ru: 'Буду кружиться до луны! В чём? Угадайте!', en: 'I’ll twirl till moonset! In what? Guess!' },
 };
 
-export const byId = (list, id) => list.find((x) => x.id === id) || null;
+export const byId = (list, id) => list.find((x) => x.id === id) || (list === FABRICS && DESIGNER_FABRICS.find((x) => x.id === id)) || null;

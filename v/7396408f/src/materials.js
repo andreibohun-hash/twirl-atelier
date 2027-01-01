@@ -2,7 +2,8 @@
 // здесь числа каждой ткани и предмета, карты и образцы для лотка (снимки настоящего материала: лист assets/thumbs.webp печёт lab/bake.mjs).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { FABRICS, TRIMS, DECOR, byId } from './data.js';
+import { FABRICS, DESIGNER_FABRICS, TRIMS, DECOR, byId } from './data.js';
+import { paintPrint, paintTile } from './atelier-print.js';
 import { log, lerp, smooth } from './util.js';
 import { file } from './load.js';
 import { FAM, FRAG, VERT_PARS, VERT_MAIN, CUT, createDetail } from './shaders/fabric.js';
@@ -63,9 +64,25 @@ export async function createMaterials(stage) {
   const load = { fabrics: reader({}), trims: reader({ imageOrientation: 'flipY' }) };   // у ткани v растёт вниз по нити, у отделки — вверх, к пришивному краю: так обе картинки стоят на платье, как нарисованы
   const px = (r, g, b, a = 255, srgb = true) => { const t = new THREE.DataTexture(new Uint8Array([r, g, b, a]), 1, 1); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
   const WHITE = px(255, 255, 255), FLAT = px(128, 128, 255, 255, false), maps = new Map();
+  /** Плитка с печатного стола. Канал A в шейдере — металл, не прозрачность.
+   *  У золотой нити (#ffc449) G−B = 123, у всех остальных красок ≤ 66. На границах оставляем полутон. */
+  function designerMap(f, name) {
+    const n = f.family === 'cotton' ? 256 : 384, canvas = document.createElement('canvas');
+    canvas.width = canvas.height = n;
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    paintTile(canvas, f.id);
+    const rgba = g.getImageData(0, 0, n, n).data;
+    for (let i = 3; i < rgba.length; i += 4) rgba[i] = (rgba[i - 2] - rgba[i - 1] - 68) * 5;
+    const t = new THREE.DataTexture(new Uint8Array(rgba.buffer), n, n);
+    t.name = name; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.generateMipmaps = true; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 8; t.needsUpdate = true;
+    return { dir: 'fabrics', value: t, size: { value: new THREE.Vector3(1 / n, 1 / n, 0) }, ready: Promise.resolve() };
+  }
   /** Карта рисунка: объект { value } живёт в uniform'ах сразу, картинка подставляется, когда придёт. */
   function art(dir, name, stub) {
     const k = dir + '/' + name, was = maps.get(k); if (was) { maps.delete(k); maps.set(k, was); return was; }   // порядок в maps — от давних к недавним
+    const designer = dir === 'fabrics' && byId(DESIGNER_FABRICS, name);
+    if (designer) { const o = designerMap(designer, k); maps.set(k, o); return o; }
     const o = { dir, value: stub || WHITE, size: { value: new THREE.Vector3(1 / 1024, 1 / 1024, 0) }, ready: null };
     const url = new URL(`../../../a/76346ee8/${k}.webp`, import.meta.url).href; o.ready = honest.then((ok) => (ok ? load[dir].loadAsync(url) : picture(url))).then((img) => { const t = new THREE.Texture(img); t.flipY = dir === 'trims' && img.tagName === 'IMG';   // битмап уже перевёрнут при чтении
        t.wrapS = t.wrapT = THREE.RepeatWrapping; if (dir === 'trims') t.wrapT = THREE.ClampToEdgeWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.name = k; t.needsUpdate = true; o.value = t; o.size.value.set(1 / img.width, 1 / img.height, 0); if (!stage.lost && idle().reduce((s, x) => s + bytes(x), bytes(o)) <= SPARE[stage.q.tier]) renderer.initTexture(t); }).catch(() => log('event', 'map.missing', k)); maps.set(k, o); return o;
@@ -207,7 +224,9 @@ export async function createMaterials(stage) {
     g.putImageData(d, 0, 0);
   }
   function thumb(id, size = 96, tint = null) {
-    const c = document.createElement('canvas'); c.width = c.height = size; if (tint && tint !== (byId(TRIMS, id)?.color || DECOR_LOOK[id]?.[1])) c.tint = tint; wake(id); if (print(c, id)) return c;
+    const c = document.createElement('canvas'); c.width = c.height = size; if (tint && tint !== (byId(TRIMS, id)?.color || DECOR_LOOK[id]?.[1])) c.tint = tint; wake(id);
+    if (byId(DESIGNER_FABRICS, id)) return paintPrint(c, id);
+    if (print(c, id)) return c;
     const f = byId(FABRICS, id), g = c.getContext('2d', ink), l = g.createLinearGradient(0, 0, size, size * .5); for (let i = 0; i <= 4; i++) l.addColorStop(i / 4, i % 2 ? (f ? f.color2 : THUMB_BACK.color2) : f ? f.color : THUMB_BACK.color); g.fillStyle = l; g.fillRect(0, 0, size, size); order(id).push(c); develop(); return c;
   }
   const order = (id) => { let t = shelf.get(id); if (!t) shelf.set(id, t = { img: null, want: [] }); if (!t.img && !wait.includes(id)) wait.push(id); return t.want; };
@@ -338,6 +357,6 @@ export async function createMaterials(stage) {
   };
   stage.hoard.push(() => [...[...maps.values()].map((o) => o.value), ...[...models.values()].flatMap((o) => [o.map.value, o.nrm.value]), WHITE, FLAT, detail.weave, detail.crease, detail.noise]);
   stage.onScene((id) => { if (id === 'table' || id === 'machine') release(); });
-  stage.afterWarm.push(async (ids) => { spare(); await loadSheet(); for (const id of ids || [...FABRICS, ...TRIMS, ...DECOR].map((x) => x.id)) if (!baked(id)) order(id); return develop(); });
+  stage.afterWarm.push(async (ids) => { spare(); await loadSheet(); for (const id of ids || [...FABRICS, ...TRIMS, ...DECOR].map((x) => x.id)) if (!baked(id) && !byId(DESIGNER_FABRICS, id)) order(id); return develop(); });
   return M;
 }
